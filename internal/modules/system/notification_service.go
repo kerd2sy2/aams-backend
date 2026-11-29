@@ -2,10 +2,16 @@ package system
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+type NotificationPreferences struct {
+	MuteShiftStart bool `json:"mute_shift_start"`
+	MuteShiftEnd   bool `json:"mute_shift_end"`
+}
 
 type NotificationService interface {
 	INotificationSender
@@ -24,6 +30,8 @@ type NotificationService interface {
 	MarkAllEmployeeBroadcastsRead(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, registeredAt time.Time) error
 	SubmitVote(ctx context.Context, empID uuid.UUID, broadcastID uuid.UUID, req SubmitPollVoteRequest) error
 	SaveEmployeePushToken(ctx context.Context, empID uuid.UUID, req PushTokenRequest) error
+	GetNotificationPreferences(ctx context.Context, actorID uuid.UUID) (NotificationPreferences, error)
+	UpdateNotificationPreferences(ctx context.Context, actorIDs []uuid.UUID, prefs NotificationPreferences) error
 }
 
 type notificationService struct {
@@ -144,4 +152,30 @@ func (s *notificationService) SubmitVote(ctx context.Context, empID uuid.UUID, b
 
 func (s *notificationService) SaveEmployeePushToken(ctx context.Context, empID uuid.UUID, req PushTokenRequest) error {
 	return s.repo.UpdateEmployeePushToken(ctx, empID, req.PushToken, req.Language)
+}
+
+func (s *notificationService) GetNotificationPreferences(ctx context.Context, actorID uuid.UUID) (NotificationPreferences, error) {
+	var prefs NotificationPreferences
+	setting, err := s.repo.GetSettingByKey(ctx, "notif_pref:"+actorID.String())
+	if err != nil || setting == nil || setting.Value == "" {
+		return prefs, nil
+	}
+	_ = json.Unmarshal([]byte(setting.Value), &prefs)
+	return prefs, nil
+}
+
+func (s *notificationService) UpdateNotificationPreferences(ctx context.Context, actorIDs []uuid.UUID, prefs NotificationPreferences) error {
+	raw, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	for _, id := range actorIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if err := s.repo.UpsertSetting(ctx, &AppSetting{Key: "notif_pref:" + id.String(), Value: string(raw)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

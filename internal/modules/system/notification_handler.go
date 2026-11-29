@@ -336,3 +336,41 @@ func (h *NotificationHandler) SaveEmployeePushToken(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"message": "تم حفظ رمز الإشعارات واللغة بنجاح"})
 }
+
+func (h *NotificationHandler) GetPreferences(c *gin.Context) {
+	actorID, exists := resolveActorID(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+		return
+	}
+	prefs, err := h.svc.GetNotificationPreferences(c.Request.Context(), actorID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب إعدادات الإشعارات"})
+		return
+	}
+	c.JSON(http.StatusOK, prefs)
+}
+
+func (h *NotificationHandler) UpdatePreferences(c *gin.Context) {
+	actorID, exists := resolveActorID(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+		return
+	}
+	var req NotificationPreferences
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
+		return
+	}
+	ids := []uuid.UUID{actorID}
+	if empIDVal, ok := c.Get("employee_id"); ok {
+		if empID, ok2 := empIDVal.(uuid.UUID); ok2 && empID != uuid.Nil && empID != actorID {
+			ids = append(ids, empID)
+		}
+	}
+	if err := h.svc.UpdateNotificationPreferences(c.Request.Context(), ids, req); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل حفظ إعدادات الإشعارات"})
+		return
+	}
+	c.JSON(http.StatusOK, req)
+}

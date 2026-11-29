@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -66,6 +67,41 @@ func (a *gormEmployeeAdapter) loadNotifyEmpContext(ctx context.Context, empID uu
 	}, nil
 }
 
+func (a *gormEmployeeAdapter) loadMutedSupervisorIDs(ctx context.Context, notifType string) map[string]bool {
+	muted := make(map[string]bool)
+	isStart := notifType == "SHIFT_STARTED"
+	isEnd := notifType == "SHIFT_COMPLETED_PENDING_REVIEW"
+	if !isStart && !isEnd {
+		return muted
+	}
+	var rows []struct {
+		Key   string `gorm:"column:key"`
+		Value string `gorm:"column:value"`
+	}
+	if err := a.db.WithContext(ctx).Table("app_settings").
+		Select("key, value").
+		Where("key LIKE 'notif_pref:%' AND deleted_at IS NULL").
+		Find(&rows).Error; err != nil {
+		return muted
+	}
+	for _, r := range rows {
+		idStr := strings.TrimPrefix(r.Key, "notif_pref:")
+		if idStr == "" {
+			continue
+		}
+		var pref struct {
+			MuteShiftStart bool `json:"mute_shift_start"`
+			MuteShiftEnd   bool `json:"mute_shift_end"`
+		}
+		if json.Unmarshal([]byte(r.Value), &pref) == nil {
+			if (isStart && pref.MuteShiftStart) || (isEnd && pref.MuteShiftEnd) {
+				muted[idStr] = true
+			}
+		}
+	}
+	return muted
+}
+
 func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 	ctx context.Context,
 	branchID *uuid.UUID,
@@ -93,7 +129,11 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 	_ = empQuery.Find(&empSupervisors).Error
 
 	now := time.Now()
+	mutedIDs := a.loadMutedSupervisorIDs(ctx, notifType)
 	for _, s := range empSupervisors {
+		if mutedIDs[s.ID.String()] {
+			continue
+		}
 		tok := strings.TrimSpace(s.PushToken)
 		if tok != "" && !tokenSet[tok] {
 			tokenSet[tok] = true
@@ -129,6 +169,9 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 	_ = adminQuery.Find(&adminSupervisors).Error
 
 	for _, adm := range adminSupervisors {
+		if mutedIDs[adm.ID.String()] {
+			continue
+		}
 		tok := strings.TrimSpace(adm.PushToken)
 		if tok != "" && !tokenSet[tok] {
 			tokenSet[tok] = true

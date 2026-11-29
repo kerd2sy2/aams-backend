@@ -91,6 +91,8 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 
 	// Notifications - Personal
 	rg.GET("/notifications", m.NotificationHandler.GetMyNotifications)
+	rg.GET("/notifications/preferences", m.NotificationHandler.GetPreferences)
+	rg.PUT("/notifications/preferences", m.NotificationHandler.UpdatePreferences)
 	rg.PUT("/notifications/read-all", m.NotificationHandler.MarkAllAsRead)
 	rg.PUT("/notifications/:id/read", m.NotificationHandler.MarkAsRead)
 	rg.DELETE("/notifications/clear-all", m.NotificationHandler.ClearAll)
