@@ -39,7 +39,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/employees/batch-oil-setup", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.BatchSetOilChange)
 	rg.GET("/employees/:id", m.Handler.GetByID) // Handles self-view if employee, full branch view if supervisor
 	rg.PUT("/employees/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.Update)
-	rg.DELETE("/employees/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN"), m.Handler.Delete)
+	rg.DELETE("/employees/:id", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN"}, "employees.delete", "employees:delete", "employees.manage"), m.Handler.Delete)
 	rg.PUT("/employees/:id/phone", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.SetPhone)
 	rg.PATCH("/employees/:id/work-status", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.SetWorkStatus)
 	rg.POST("/employees/:id/reset-password", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ResetPassword)
