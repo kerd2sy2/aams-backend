@@ -213,6 +213,17 @@ func (s *workService) GetSessionByID(ctx context.Context, sessionID uuid.UUID) (
 	return s.repo.FindByID(ctx, sessionID)
 }
 
+func (s *workService) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) *uuid.UUID {
+	if s.empProvider == nil {
+		return nil
+	}
+	emp, err := s.empProvider.GetEmployee(ctx, empID)
+	if err != nil || emp == nil {
+		return nil
+	}
+	return emp.BranchID
+}
+
 func (s *workService) GetActiveSessions(ctx context.Context, branchID *uuid.UUID) ([]WorkSession, error) {
 	return s.repo.GetActiveSessions(ctx, branchID)
 }

@@ -55,7 +55,7 @@ func getAdminInfo(c *gin.Context) (*uuid.UUID, string) {
 func (h *WorkHandler) StartWork(c *gin.Context) {
 	var req StartWorkRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("بيانات غير صالحة: %v", err)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات بدء الشفت غير صالحة"})
 		return
 	}
 
@@ -80,7 +80,7 @@ func (h *WorkHandler) StartWork(c *gin.Context) {
 func (h *WorkHandler) EndWork(c *gin.Context) {
 	var req EndWorkRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("بيانات غير صالحة: %v", err)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات إنهاء الشفت غير صالحة"})
 		return
 	}
 
@@ -171,7 +171,7 @@ func (h *WorkHandler) GetSessionByID(c *gin.Context) {
 		return
 	}
 
-	// Strict IDOR Check: If caller is a regular employee/courier (and NOT a supervisor/admin), verify ownership
+	// Strict IDOR Check: Regular employees can only view their own shift; branch-scoped supervisors only their own branch
 	role := strings.ToUpper(c.GetString("admin_role"))
 	isSupervisorOrAdmin := role == "SUPERVISOR" || role == "ADMIN" || role == "SUPER_ADMIN" || role == "OWNER" || role == "GENERAL_MANAGER" || role == "OPERATIONS_MANAGER"
 	if !isSupervisorOrAdmin {
@@ -183,6 +183,19 @@ func (h *WorkHandler) GetSessionByID(c *gin.Context) {
 						return
 					}
 				}
+			}
+		}
+	} else {
+		scope, scopeErr := middleware.ResolveBranchScope(c)
+		if scopeErr != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+			return
+		}
+		if !scope.IsGlobal && session.EmployeeID != nil {
+			empBranchID := h.svc.GetEmployeeBranchID(c.Request.Context(), *session.EmployeeID)
+			if !scope.AllowsBranch(empBranchID) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: لا يمكنك عرض شفت لفرع آخر"})
+				return
 			}
 		}
 	}
@@ -222,6 +235,17 @@ func (h *WorkHandler) GetActiveSession(c *gin.Context) {
 func (h *WorkHandler) GetLastKM(c *gin.Context) {
 	empIDStr := c.Query("employee_id")
 	empID, _ := uuid.Parse(empIDStr)
+	// Strict ownership for regular employees/drivers: bind to token identity
+	role := strings.ToUpper(c.GetString("admin_role"))
+	if !isSupervisorOrAdminRole(role) {
+		if isEmp, _ := c.Get("is_employee"); isEmp == true {
+			if authEmpID, exists := c.Get("employee_id"); exists {
+				if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
+					empID = aUUID
+				}
+			}
+		}
+	}
 
 	motorcycleNumber := c.Query("motorcycle_number")
 	if motorcycleNumber == "" {

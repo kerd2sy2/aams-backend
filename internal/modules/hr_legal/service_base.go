@@ -22,6 +22,7 @@ type HRLegalService interface {
 	GetPendingInvestigationCount(ctx context.Context) (int64, error)
 	GetMyAdvances(ctx context.Context, empID uuid.UUID) (*MyAdvancesResponse, error)
 	RequestMyAdvance(ctx context.Context, empID uuid.UUID, req CreateMyAdvanceRequest) (*InvestigationResponse, error)
+	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) *uuid.UUID
 
 	// Document
 	CreateDocument(ctx context.Context, req CreateEmployeeDocumentRequest) (*EmployeeDocument, error)
@@ -71,6 +72,11 @@ type hrLegalService struct {
 
 func NewHRLegalService(repo HRLegalRepository) HRLegalService {
 	return &hrLegalService{repo: repo}
+}
+
+func (s *hrLegalService) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) *uuid.UUID {
+	_, branchID, _, _ := s.repo.FindEmployeePushInfo(ctx, empID)
+	return branchID
 }
 
 // ------------------------------------------------------------------

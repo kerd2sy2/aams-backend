@@ -36,6 +36,7 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // isolatedModuleGroup wraps a module's route group in a Bulkhead panic-recovery shield
@@ -112,20 +113,36 @@ func main() {
 	r.TrustedPlatform = gin.PlatformCloudflare
 
 	r.Use(middleware.SecurityHeaders())
+	r.Use(func(c *gin.Context) {
+		reqID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
+		if reqID == "" || len(reqID) > 64 {
+			reqID = uuid.NewString()[:8]
+		}
+		c.Set("request_id", reqID)
+		c.Header("X-Request-ID", reqID)
+		c.Next()
+	})
 	tokenQueryRegex := regexp.MustCompile(`(?i)(token=)[^&]+`)
 	r.Use(gin.LoggerWithFormatter(func(param gin.LogFormatterParams) string {
-		path := param.Path
-		if strings.Contains(strings.ToLower(path), "token=") {
-			path = tokenQueryRegex.ReplaceAllString(path, "${1}[REDACTED]")
+		reqPath := param.Path
+		if strings.Contains(strings.ToLower(reqPath), "token=") {
+			reqPath = tokenQueryRegex.ReplaceAllString(reqPath, "${1}[REDACTED]")
 		}
-		return fmt.Sprintf("[GIN] %v | %3d | %13v | %15s | %-7s %#v\n%s",
+		reqID, _ := param.Keys["request_id"].(string)
+		actor := "-"
+		if aid, ok := param.Keys["admin_id"]; ok && aid != nil {
+			actor = fmt.Sprintf("adm:%v", aid)
+		} else if eid, ok := param.Keys["employee_id"]; ok && eid != nil {
+			actor = fmt.Sprintf("emp:%v", eid)
+		}
+		return fmt.Sprintf("[GIN] %v | %3d | %13v | %15s | req=%s | actor=%s | %-7s %#v\n%s",
 			param.TimeStamp.Format("2006/01/02 - 15:04:05"),
-			param.StatusCode, param.Latency, param.ClientIP, param.Method, path, param.ErrorMessage,
+			param.StatusCode, param.Latency, param.ClientIP, reqID, actor, param.Method, reqPath, param.ErrorMessage,
 		)
 	}))
 	r.Use(gin.Recovery())
 	r.Use(cors.New(buildCORSConfig(cfg.AllowedOrigins)))
-	r.Use(middleware.RateLimiter(25000, time.Minute))
+	r.Use(middleware.RateLimiter(1200, time.Minute))
 
 	configureStaticUploads(r, driveMediaSvc)
 

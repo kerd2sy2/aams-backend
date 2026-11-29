@@ -91,7 +91,7 @@ func StrictLoginLimiter() gin.HandlerFunc {
 		attempts = make(map[string]*visitor)
 	)
 	const window = 5 * time.Minute
-	const maxAttempts = 120
+	const maxAttempts = 30
 
 	go func() {
 		for {
@@ -121,4 +121,55 @@ func StrictLoginLimiter() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// RefreshTokenLimiter limits token refresh & OAuth token requests per IP.
+func RefreshTokenLimiter() gin.HandlerFunc {
+	return RateLimiter(60, 5*time.Minute)
+}
+
+// UserRateLimiter limits expensive per-user endpoints (e.g., Gemini Vision OCR) by authenticated user ID (falling back to IP).
+func UserRateLimiter(maxRequests int, window time.Duration) gin.HandlerFunc {
+	var (
+		mu       sync.Mutex
+		visitors = make(map[string]*visitor)
+	)
+	go func() {
+		for {
+			time.Sleep(5 * time.Minute)
+			mu.Lock()
+			for k, v := range visitors {
+				if time.Since(v.lastSeen) > window {
+					delete(visitors, k)
+				}
+			}
+			mu.Unlock()
+		}
+	}()
+	return func(c *gin.Context) {
+		key := c.ClientIP()
+		if empID, ok := c.Get("employee_id"); ok && empID != nil {
+			key = "emp:" + stringFromAny(empID)
+		} else if adminID, ok := c.Get("admin_id"); ok && adminID != nil {
+			key = "adm:" + stringFromAny(adminID)
+		}
+		if !allowVisitor(&mu, visitors, key, maxRequests, window) {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"error": "تم تجاوز الحد المسموح لهذه العملية. يرجى المحاولة لاحقاً.",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
+func stringFromAny(v interface{}) string {
+	type stringer interface{ String() string }
+	if s, ok := v.(stringer); ok {
+		return s.String()
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return "unknown"
 }

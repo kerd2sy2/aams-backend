@@ -63,8 +63,8 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 	{
 		apiV1.POST("/login", middleware.StrictLoginLimiter(), m.AuthHandler.Login)
 		apiV1.POST("/auth/login", middleware.StrictLoginLimiter(), m.AuthHandler.Login)
-		apiV1.POST("/refresh", m.AuthHandler.RefreshToken)
-		apiV1.POST("/auth/refresh", m.AuthHandler.RefreshToken)
+		apiV1.POST("/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
+		apiV1.POST("/auth/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
 		apiV1.POST("/auth/google/login", middleware.StrictLoginLimiter(), m.AuthHandler.GoogleLogin)
 		// OTP login routes are disabled by default; enable only if ENABLE_OTP_LOGIN=true is explicitly set.
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_OTP_LOGIN")), "true") {
@@ -74,8 +74,8 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 	}
 
 	// Compatibility aliases
-	pubGroup.POST("/api/refresh", m.AuthHandler.RefreshToken)
-	pubGroup.POST("/auth/refresh", m.AuthHandler.RefreshToken)
+	pubGroup.POST("/api/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
+	pubGroup.POST("/auth/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
 }
 
 // RegisterRoutes registers protected routes under the authenticated /api/v1 group.

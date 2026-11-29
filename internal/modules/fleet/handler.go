@@ -82,7 +82,7 @@ func (h *VehicleHandler) Update(c *gin.Context) {
 
 	var req UpdateVehicleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات المركبة غير صالحة"})
 		return
 	}
 

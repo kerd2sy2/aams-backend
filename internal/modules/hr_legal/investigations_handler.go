@@ -5,14 +5,36 @@ import (
 	"os"
 	"strings"
 
+	"delivery-backend/pkg/middleware"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
+func (h *HRLegalHandler) verifyInvestigationBranchAccess(c *gin.Context, id uuid.UUID) (*InvestigationResponse, bool) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return nil, false
+	}
+	existing, err := h.svc.GetInvestigationByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "سجل التحقيق غير موجود"})
+		return nil, false
+	}
+	if !scope.IsGlobal {
+		empBranchID := h.svc.GetEmployeeBranchID(c.Request.Context(), existing.EmployeeID)
+		if !scope.AllowsBranch(empBranchID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بالوصول إلى سجل فرع آخر"})
+			return nil, false
+		}
+	}
+	return existing, true
+}
+
 func (h *HRLegalHandler) CreateInvestigation(c *gin.Context) {
 	var req CreateInvestigationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -45,10 +67,13 @@ func (h *HRLegalHandler) UpdateInvestigation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
+		return
+	}
 
 	var req UpdateInvestigationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -66,9 +91,12 @@ func (h *HRLegalHandler) DeleteInvestigation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
+		return
+	}
 
 	if err := h.svc.DeleteInvestigation(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر حذف السجل"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم حذف السجل بنجاح"})
@@ -78,7 +106,7 @@ func (h *HRLegalHandler) GetAllInvestigations(c *gin.Context) {
 	branchID := getBranchID(c)
 	list, err := h.svc.GetAllInvestigations(c.Request.Context(), branchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب السجلات"})
 		return
 	}
 	c.JSON(http.StatusOK, list)
@@ -90,10 +118,8 @@ func (h *HRLegalHandler) GetInvestigationByID(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
-
-	resp, err := h.svc.GetInvestigationByID(c.Request.Context(), id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "سجل التحقيق غير موجود"})
+	resp, ok := h.verifyInvestigationBranchAccess(c, id)
+	if !ok {
 		return
 	}
 	c.JSON(http.StatusOK, resp)
@@ -147,6 +173,9 @@ func (h *HRLegalHandler) ApproveInvestigation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
+		return
+	}
 
 	var body struct {
 		DisbursementAt string `json:"disbursement_at"`
@@ -173,6 +202,9 @@ func (h *HRLegalHandler) RejectInvestigation(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
+		return
+	}
+	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
 		return
 	}
 

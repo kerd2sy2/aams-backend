@@ -53,10 +53,10 @@ func (m *Module) RegisterRoutes(r *gin.Engine) {
 		middleware.ModuleTimeoutMiddleware(15*time.Second),
 	)
 	{
-		oauthGroup.POST("/register", m.Handler.HandleDynamicClientRegistration)
+		oauthGroup.POST("/register", middleware.StrictLoginLimiter(), m.Handler.HandleDynamicClientRegistration)
 		oauthGroup.GET("/authorize", m.Handler.HandleAuthorizeGET)
-		oauthGroup.POST("/authorize", m.Handler.HandleAuthorizePOST)
-		oauthGroup.POST("/token", m.Handler.HandleToken)
+		oauthGroup.POST("/authorize", middleware.StrictLoginLimiter(), m.Handler.HandleAuthorizePOST)
+		oauthGroup.POST("/token", middleware.RefreshTokenLimiter(), m.Handler.HandleToken)
 	}
 
 	// MCP Streamable HTTP Endpoint (/mcp/v1)
