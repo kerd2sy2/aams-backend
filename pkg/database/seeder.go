@@ -144,38 +144,32 @@ func seedAdmin(db *gorm.DB) {
 		}
 	}
 
-	// Ensure primary system admin 0500626432 exists with SUPER_ADMIN role
-	var admin0500 domain.Admin
-	var superRole domain.Role
-	var roleID *uuid.UUID
-	if err := db.Where("name = ?", "SUPER_ADMIN").First(&superRole).Error; err == nil {
-		roleID = &superRole.ID
-	}
-
-	if err := db.Unscoped().Where("phone = ? OR username = ?", "0500626432", "0500626432").First(&admin0500).Error; err == nil {
-		db.Unscoped().Model(&domain.Admin{}).Where("id = ?", admin0500.ID).Updates(map[string]interface{}{
-			"role":       "SUPER_ADMIN",
-			"role_id":    roleID,
-			"branch_id":  nil,
-			"deleted_at": nil,
-		})
-	} else {
-		defaultAdminPassword := os.Getenv("DEFAULT_ADMIN_PASSWORD")
-		if defaultAdminPassword == "" {
-			defaultAdminPassword = "Admin@2026!"
+	// Ensure at least one SUPER_ADMIN exists without hardcoding or overwriting production credentials.
+	var superCount int64
+	db.Model(&domain.Admin{}).Where("UPPER(role) = 'SUPER_ADMIN' AND deleted_at IS NULL").Count(&superCount)
+	if superCount == 0 {
+		var superRole domain.Role
+		var roleID *uuid.UUID
+		if err := db.Where("name = ?", "SUPER_ADMIN").First(&superRole).Error; err == nil {
+			roleID = &superRole.ID
 		}
-		hashedPassword, _ := bcrypt.GenerateFromPassword([]byte(defaultAdminPassword), bcrypt.DefaultCost)
-		newAdmin := domain.Admin{
-			Phone:    "0500626432",
-			Username: "0500626432",
-			Email:    "admin0500626432@aams.com",
-			Name:     "المدير العام",
-			Password: string(hashedPassword),
-			Role:     "SUPER_ADMIN",
-			RoleID:   roleID,
-		}
-		if err := db.Create(&newAdmin).Error; err == nil {
-			log.Println("[SEED SUCCESS] Admin 0500626432 created with SUPER_ADMIN role")
+		devPhone := strings.TrimSpace(os.Getenv("DEV_ADMIN_PHONE"))
+		devUser := strings.TrimSpace(os.Getenv("DEV_ADMIN_USERNAME"))
+		devPass := strings.TrimSpace(os.Getenv("DEV_ADMIN_PASSWORD"))
+		if devPhone != "" && devUser != "" && devPass != "" {
+			hashedPassword, _ := bcrypt.GenerateFromPassword([]byte(devPass), bcrypt.DefaultCost)
+			newAdmin := domain.Admin{
+				Phone:    devPhone,
+				Username: devUser,
+				Email:    devUser + "@aams-system.internal",
+				Name:     "المطور",
+				Password: string(hashedPassword),
+				Role:     "SUPER_ADMIN",
+				RoleID:   roleID,
+			}
+			if err := db.Create(&newAdmin).Error; err == nil {
+				log.Println("[SEED SUCCESS] Protected SUPER_ADMIN initialized from environment")
+			}
 		}
 	}
 }

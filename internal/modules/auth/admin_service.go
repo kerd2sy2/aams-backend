@@ -30,7 +30,21 @@ func NewAdminService(repo AdminRepository, empRepo ...sharedRepo.EmployeeReposit
 	return svc
 }
 
+var ErrProtectedDeveloperAccount = errors.New("حساب المطور محمي ولا يمكن تعديله أو حذفه")
+
+func isProtectedDeveloperAccount(admin *Admin) bool {
+	if admin == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(admin.Role), "SUPER_ADMIN") ||
+		strings.EqualFold(strings.TrimSpace(admin.Username), "aams")
+}
+
 func (s *adminService) Create(ctx context.Context, req CreateAdminRequest) (*Admin, error) {
+	if strings.EqualFold(strings.TrimSpace(req.Role), "SUPER_ADMIN") ||
+		strings.EqualFold(strings.TrimSpace(req.Username), "aams") {
+		return nil, ErrProtectedDeveloperAccount
+	}
 	hashedPwd, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
@@ -64,6 +78,13 @@ func (s *adminService) Update(ctx context.Context, id uuid.UUID, req UpdateAdmin
 	admin, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, errors.New("المستخدم غير موجود")
+	}
+	if isProtectedDeveloperAccount(admin) {
+		return nil, ErrProtectedDeveloperAccount
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Role), "SUPER_ADMIN") ||
+		strings.EqualFold(strings.TrimSpace(req.Username), "aams") {
+		return nil, ErrProtectedDeveloperAccount
 	}
 	if req.Name != "" {
 		admin.Name = req.Name
@@ -158,6 +179,13 @@ func (s *adminService) Update(ctx context.Context, id uuid.UUID, req UpdateAdmin
 }
 
 func (s *adminService) Delete(ctx context.Context, id uuid.UUID) error {
+	admin, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return errors.New("المستخدم غير موجود")
+	}
+	if isProtectedDeveloperAccount(admin) {
+		return ErrProtectedDeveloperAccount
+	}
 	return s.repo.Delete(ctx, id)
 }
 
@@ -166,13 +194,27 @@ func (s *adminService) FindByID(ctx context.Context, id uuid.UUID) (*Admin, erro
 }
 
 func (s *adminService) FindAll(ctx context.Context) ([]Admin, error) {
-	return s.repo.FindAll(ctx)
+	all, err := s.repo.FindAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]Admin, 0, len(all))
+	for _, a := range all {
+		if isProtectedDeveloperAccount(&a) {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	return filtered, nil
 }
 
 func (s *adminService) ChangePassword(ctx context.Context, id uuid.UUID, oldPassword, newPassword string) error {
 	admin, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return errors.New("المستخدم غير موجود")
+	}
+	if isProtectedDeveloperAccount(admin) {
+		return ErrProtectedDeveloperAccount
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.Password), []byte(oldPassword)); err != nil {
 		matched := false
@@ -238,7 +280,14 @@ func (s *adminService) PromoteEmployee(ctx context.Context, req PromoteEmployeeR
 		hasCustomPerms = true
 	}
 
+	if strings.EqualFold(strings.TrimSpace(req.Role), "SUPER_ADMIN") {
+		return nil, ErrProtectedDeveloperAccount
+	}
+
 	if admin != nil {
+		if isProtectedDeveloperAccount(admin) {
+			return nil, ErrProtectedDeveloperAccount
+		}
 		admin.Role = req.Role
 		if req.RoleID != nil {
 			admin.RoleID = req.RoleID
