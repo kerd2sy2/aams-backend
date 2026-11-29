@@ -23,6 +23,7 @@ type cachedAuthSession struct {
 	roleID                *uuid.UUID
 	branchID              *uuid.UUID
 	mustChangePassword    bool
+	passwordChangedAt     *time.Time
 	permissionsConfigured bool
 	admin                 *domain.Admin
 	employee              *domain.Employee
@@ -57,6 +58,16 @@ func init() {
 // InvalidateAuthCache clears a user's cached auth session immediately
 func InvalidateAuthCache(id uuid.UUID) {
 	authSessionCache.Delete(id)
+}
+
+func isTokenRevokedByPasswordChange(claims *jwt.Claims, passwordChangedAt *time.Time) bool {
+	if passwordChangedAt == nil || passwordChangedAt.IsZero() {
+		return false
+	}
+	if claims == nil || claims.IssuedAt == nil {
+		return true
+	}
+	return claims.IssuedAt.Time.Before(passwordChangedAt.Add(-2 * time.Second))
 }
 
 func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo repository.EmployeeRepository) gin.HandlerFunc {
@@ -109,6 +120,13 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 		// Fast path: Check in-memory session cache to avoid hammering PostgreSQL on every request
 		if val, ok := authSessionCache.Load(claims.AdminID); ok {
 			if sess, ok := val.(*cachedAuthSession); ok && time.Since(sess.cachedAt) < authCacheTTL {
+				if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
+					c.JSON(http.StatusUnauthorized, gin.H{
+						"error": "تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى",
+					})
+					c.Abort()
+					return
+				}
 				applyAuthSessionToContext(c, sess)
 				c.Next()
 				return
@@ -123,6 +141,13 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 		if val, ok := authSessionCache.Load(claims.AdminID); ok {
 			if sess, ok := val.(*cachedAuthSession); ok && time.Since(sess.cachedAt) < authCacheTTL {
 				authLookupLocks[lockIdx].Unlock()
+				if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
+					c.JSON(http.StatusUnauthorized, gin.H{
+						"error": "تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى",
+					})
+					c.Abort()
+					return
+				}
 				applyAuthSessionToContext(c, sess)
 				c.Next()
 				return
@@ -256,6 +281,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 					roleID:                emp.RoleID,
 					branchID:              effectiveBranchID,
 					mustChangePassword:    emp.MustChangePassword,
+					passwordChangedAt:     emp.PasswordChangedAt,
 					permissionsConfigured: permissionsConfigured,
 					admin:                 syntheticAdmin,
 					employee:              emp,
@@ -264,6 +290,14 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				}
 				authSessionCache.Store(claims.AdminID, sess)
 				authLookupLocks[lockIdx].Unlock()
+
+				if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
+					c.JSON(http.StatusUnauthorized, gin.H{
+						"error": "تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى",
+					})
+					c.Abort()
+					return
+				}
 
 				applyAuthSessionToContext(c, sess)
 				c.Next()

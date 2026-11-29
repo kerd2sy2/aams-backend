@@ -21,8 +21,10 @@ type EmployeeRepository interface {
 	GetLocations(ctx context.Context, branchID *uuid.UUID) ([]EmployeeLocationDTO, error)
 	UpdateLocation(ctx context.Context, id uuid.UUID, lat, lng float64, isVPN, isMock, outOfZone bool) error
 	UpdatePhone(ctx context.Context, id uuid.UUID, phone string) error
+	UpdateWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error
 	UpdateLocalizedNames(ctx context.Context, id uuid.UUID, localizedNames string) error
 	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error
+	SyncIdentifierAssignments(ctx context.Context, empID uuid.UUID, empName, oldAssigned, oldType, oldID, newAssigned, newType, newID string)
 	FindVehicleRegistrationByPlate(ctx context.Context, plate string) string
 	SaveVehicleRegistrationImage(ctx context.Context, empID uuid.UUID, plate, plateDigits, imageURL string) error
 	BatchSetOilChange(ctx context.Context, entries []OilSetupEntry) (int, error)
@@ -310,15 +312,25 @@ func (r *gormEmployeeRepository) UpdatePhone(ctx context.Context, id uuid.UUID, 
 	return r.db.WithContext(ctx).Model(&Employee{}).Where("id = ?", id).Update("phone", phone).Error
 }
 
+func (r *gormEmployeeRepository) UpdateWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error {
+	return r.db.WithContext(ctx).Model(&Employee{}).Where("id = ?", id).Update("work_status", workStatus).Error
+}
+
 func (r *gormEmployeeRepository) UpdateLocalizedNames(ctx context.Context, id uuid.UUID, localizedNames string) error {
 	return r.db.WithContext(ctx).Model(&Employee{}).Where("id = ?", id).Update("localized_names", localizedNames).Error
 }
 
 func (r *gormEmployeeRepository) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	now := time.Now().UTC()
 	return r.db.WithContext(ctx).Model(&Employee{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"password_hash":        passwordHash,
 		"must_change_password": false,
+		"password_changed_at":  &now,
 	}).Error
+}
+
+func (r *gormEmployeeRepository) SyncIdentifierAssignments(ctx context.Context, empID uuid.UUID, empName, oldAssigned, oldType, oldID, newAssigned, newType, newID string) {
+	syncIdentifierAssignmentsTx(ctx, r.db, empID, empName, oldAssigned, oldType, oldID, newAssigned, newType, newID)
 }
 
 func (r *gormEmployeeRepository) FindVehicleRegistrationByPlate(ctx context.Context, plate string) string {

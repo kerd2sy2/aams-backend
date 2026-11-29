@@ -1,6 +1,10 @@
 package target
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // ParsedExcelRow represents a validated row from Excel
 type ParsedExcelRow struct {
@@ -62,6 +66,7 @@ type IdentifierPerformanceDTO struct {
 	AppName                  string    `json:"app_name"`
 	Branch                   string    `json:"branch,omitempty"`
 	Code                     string    `json:"code,omitempty"`
+	ImageURL                 string    `json:"image_url,omitempty"`
 	DriverName               string    `json:"driver_name,omitempty"`
 	TodayOrders              int       `json:"today_orders"`
 	WeekOrders               int       `json:"week_orders"`
@@ -75,8 +80,11 @@ type IdentifierPerformanceDTO struct {
 	ProjectedMonthlyOrders   int       `json:"projected_monthly_orders"`
 	EstimatedAchievementDate string    `json:"estimated_achievement_date,omitempty"`
 	IsQualified              bool      `json:"is_qualified"`
-	IsActive                 bool      `json:"is_active"`
-	AccountStatus            string    `json:"account_status"`
+	IsActive                 bool       `json:"is_active"`
+	AccountStatus            string     `json:"account_status"`
+	CurrentAssignedAt        *time.Time `json:"current_assigned_at,omitempty"`
+	CurrentEmployeeID        string     `json:"current_employee_id,omitempty"`
+	CurrentEmployeeName      string     `json:"current_employee_name,omitempty"`
 }
 
 // DriverContributionDTO breakdown of orders by driver within an identifier

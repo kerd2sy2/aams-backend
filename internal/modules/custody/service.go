@@ -4,12 +4,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+const maxCustodySingleAmount = 1_000_000.0
+
+func validateCustodyAmount(amount float64, allowZero bool) error {
+	if math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return errors.New("المبلغ غير صالح")
+	}
+	if allowZero {
+		if amount < 0 {
+			return errors.New("لا يمكن إدخال مبلغ سالب")
+		}
+	} else {
+		if amount <= 0 {
+			return errors.New("يجب أن يكون المبلغ أكبر من صفر")
+		}
+	}
+	if amount > maxCustodySingleAmount {
+		return errors.New("المبلغ يتجاوز الحد الأقصى المسموح به للعملية الواحدة")
+	}
+	return nil
+}
+
+func enforceCustodyBranchMatch(callerBranchID, targetBranchID *uuid.UUID) error {
+	if callerBranchID == nil || *callerBranchID == uuid.Nil {
+		return nil // Global executive/admin scope
+	}
+	if targetBranchID == nil || *targetBranchID != *callerBranchID {
+		return errors.New("غير مصرح: لا يمكنك الوصول أو التعديل على عهدة فرع آخر")
+	}
+	return nil
+}
 
 // StorageProvider abstracts base64 image persistence to disk/object storage.
 type StorageProvider interface {
@@ -25,7 +57,7 @@ type CustodyService interface {
 	UpdateExpense(ctx context.Context, expenseID uuid.UUID, branchID *uuid.UUID, req UpdateCustodyExpenseRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error)
 	DeleteExpense(ctx context.Context, expenseID uuid.UUID, branchID *uuid.UUID, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error)
 	GetLogs(ctx context.Context, filter CustodyLogFilter) ([]CustodyLog, int64, error)
-	DeleteLog(ctx context.Context, id uuid.UUID, adminID *uuid.UUID, adminName, adminUsername string) error
+	DeleteLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID, adminID *uuid.UUID, adminName, adminUsername string) error
 	SetLedgerImage(ctx context.Context, branchID *uuid.UUID, req SetLedgerImageRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error)
 }
 
@@ -200,6 +232,9 @@ func (s *custodyService) List(ctx context.Context, branchID *uuid.UUID) ([]Custo
 }
 
 func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
+	if err := validateCustodyAmount(req.AddedAmount, true); err != nil {
+		return nil, err
+	}
 	if req.BranchID == nil {
 		primaryID := uuid.MustParse("0b52c83c-4a37-4950-8040-fcb00fa718b3")
 		req.BranchID = &primaryID
@@ -232,6 +267,7 @@ func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest
 	}
 
 	if req.AddedAmount > 0 {
+		methodLabel := formatCustodyMethodSuffix(req.PaymentMethod)
 		logEntry := &CustodyLog{
 			BranchID:      day.BranchID,
 			CustodyDayID:  day.ID,
@@ -239,7 +275,8 @@ func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest
 			ActionType:    "ADD_CUSTODY",
 			Category:      "custody",
 			Amount:        req.AddedAmount,
-			Description:   fmt.Sprintf("إضافة عهدة افتتاحية بقيمة %.2f", req.AddedAmount),
+			Description:   fmt.Sprintf("إضافة عهدة افتتاحية%s بقيمة %.2f", methodLabel, req.AddedAmount),
+			ImageURL:      s.sanitizeImageURL(req.ImageURL),
 			AdminID:       adminID,
 			AdminName:     adminName,
 			AdminUsername: adminUsername,
@@ -256,9 +293,15 @@ func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest
 }
 
 func (s *custodyService) AddAmount(ctx context.Context, req AddCustodyAmountRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
+	if err := validateCustodyAmount(req.AddedAmount, false); err != nil {
+		return nil, err
+	}
 	day, err := s.repo.FindDayByID(ctx, req.CustodyDayID)
 	if err != nil {
 		return nil, errors.New("سجل العهدة غير موجود")
+	}
+	if err := enforceCustodyBranchMatch(req.BranchID, day.BranchID); err != nil {
+		return nil, err
 	}
 
 	day.AddedAmount += req.AddedAmount
@@ -268,6 +311,7 @@ func (s *custodyService) AddAmount(ctx context.Context, req AddCustodyAmountRequ
 		return nil, err
 	}
 
+	methodLabel := formatCustodyMethodSuffix(req.PaymentMethod)
 	logEntry := &CustodyLog{
 		BranchID:      day.BranchID,
 		CustodyDayID:  day.ID,
@@ -275,7 +319,8 @@ func (s *custodyService) AddAmount(ctx context.Context, req AddCustodyAmountRequ
 		ActionType:    "ADD_CUSTODY",
 		Category:      "custody",
 		Amount:        req.AddedAmount,
-		Description:   fmt.Sprintf("إضافة عهدة بقيمة %.2f", req.AddedAmount),
+		Description:   fmt.Sprintf("إضافة عهدة%s بقيمة %.2f", methodLabel, req.AddedAmount),
+		ImageURL:      s.sanitizeImageURL(req.ImageURL),
 		AdminID:       adminID,
 		AdminName:     adminName,
 		AdminUsername: adminUsername,
@@ -316,6 +361,17 @@ func (s *custodyService) SetLedgerImage(ctx context.Context, branchID *uuid.UUID
 
 	s.recomputeClosing(day)
 	return s.toResponse(day), nil
+}
+
+func formatCustodyMethodSuffix(method string) string {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "transfer":
+		return " (تحويل بنكي)"
+	case "cash":
+		return " (نقدي)"
+	default:
+		return ""
+	}
 }
 
 func (s *custodyService) GetDaySummary(ctx context.Context, branchID *uuid.UUID, date string) (*CustodySummaryDTO, error) {

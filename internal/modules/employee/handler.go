@@ -87,7 +87,10 @@ func (h *EmployeeHandler) GetAll(c *gin.Context) {
 		}
 	}
 
-	if !scope.IsGlobal {
+	isCrossBranchSearch := strings.TrimSpace(filter.Search) != "" && (strings.EqualFold(scope.Role, "SUPERVISOR") || scope.IsGlobal)
+	if isCrossBranchSearch {
+		filter.BranchID = nil
+	} else if !scope.IsGlobal {
 		filter.BranchID = scope.BranchID
 	} else if filter.BranchID == nil && scope.BranchID != nil {
 		filter.BranchID = scope.BranchID
@@ -273,6 +276,43 @@ func (h *EmployeeHandler) Delete(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "تم حذف الموظف بنجاح"})
+}
+
+func (h *EmployeeHandler) SetWorkStatus(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الموظف غير صالح"})
+		return
+	}
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	existingEmp, err := h.svc.FindByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "الموظف غير موجود"})
+		return
+	}
+	if !scope.AllowsBranch(existingEmp.BranchID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "لا تملك صلاحية تعديل موظف في فرع آخر"})
+		return
+	}
+	var req struct {
+		WorkStatus string `json:"work_status" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "يرجى تحديد حالة الموظف"})
+		return
+	}
+	if err := h.svc.SetWorkStatus(c.Request.Context(), id, req.WorkStatus); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "تم تحديث حالة الموظف بنجاح",
+		"work_status": strings.ToUpper(strings.TrimSpace(req.WorkStatus)),
+	})
 }
 
 func (h *EmployeeHandler) BatchSetOilChange(c *gin.Context) {
@@ -553,6 +593,9 @@ func (h *EmployeeHandler) ResetPassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+
+	// Immediately invalidate cached auth session so the employee is logged out on next request
+	middleware.InvalidateAuthCache(id)
 
 	c.JSON(http.StatusOK, gin.H{"message": "تم إعادة تعيين كلمة المرور بنجاح"})
 }

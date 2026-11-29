@@ -122,6 +122,9 @@ func (s *vehicleService) Create(ctx context.Context, req CreateVehicleRequest) (
 	if lastOilKM <= 0 && req.CurrentKM > 0 {
 		lastOilKM = req.CurrentKM
 	}
+	if !req.IsOdometerBroken && lastOilKM > 0 && req.CurrentKM > 0 && req.CurrentKM < lastOilKM {
+		return nil, fmt.Errorf("لا يمكن أن تكون قراءة العداد الحالي (%.0f كم) أقل من قراءة آخر تغيير زيت (%.0f كم) — تأكد من الرقم المدخل", req.CurrentKM, lastOilKM)
+	}
 
 	vehicle := &Vehicle{
 		ID:                uuid.New(),
@@ -185,6 +188,9 @@ func (s *vehicleService) Update(ctx context.Context, id uuid.UUID, req UpdateVeh
 	}
 	if req.IsOdometerBroken != nil {
 		vehicle.IsOdometerBroken = *req.IsOdometerBroken
+	}
+	if !vehicle.IsOdometerBroken && vehicle.LastOilChangeKM > 0 && vehicle.CurrentKM < vehicle.LastOilChangeKM {
+		return nil, fmt.Errorf("لا يمكن أن تكون قراءة العداد الحالي (%.0f كم) أقل من قراءة آخر تغيير زيت (%.0f كم) — تأكد من الرقم المدخل", vehicle.CurrentKM, vehicle.LastOilChangeKM)
 	}
 	if req.RegistrationImage != nil {
 		regImage := strings.TrimSpace(*req.RegistrationImage)

@@ -46,6 +46,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/work/plate-feedback", m.Handler.PlateFeedback)
 	rg.GET("/work/today-count", m.Handler.TodayCount)
 	rg.GET("/work/check-oil", m.Handler.CheckOilChange)
+	rg.GET("/work/oil-history", m.Handler.GetOilHistory)
 
 	// Supervisor shift routes (Strictly restricted to supervisor / management roles)
 	supervisorWork := rg.Group("/work/supervisor")

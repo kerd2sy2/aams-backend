@@ -16,9 +16,12 @@ type HRLegalService interface {
 	DeleteInvestigation(ctx context.Context, id uuid.UUID) error
 	GetAllInvestigations(ctx context.Context, branchID *uuid.UUID) ([]InvestigationResponse, error)
 	GetInvestigationByID(ctx context.Context, id uuid.UUID) (*InvestigationResponse, error)
-	ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername string) (*InvestigationResponse, error)
+	ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername, disbursementAt string) (*InvestigationResponse, error)
 	RejectInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername string) (*InvestigationResponse, error)
+	DisburseAdvance(ctx context.Context, id uuid.UUID, supervisorID uuid.UUID, supervisorName string) (*InvestigationResponse, error)
 	GetPendingInvestigationCount(ctx context.Context) (int64, error)
+	GetMyAdvances(ctx context.Context, empID uuid.UUID) (*MyAdvancesResponse, error)
+	RequestMyAdvance(ctx context.Context, empID uuid.UUID, req CreateMyAdvanceRequest) (*InvestigationResponse, error)
 
 	// Document
 	CreateDocument(ctx context.Context, req CreateEmployeeDocumentRequest) (*EmployeeDocument, error)

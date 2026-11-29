@@ -154,6 +154,7 @@ func (s *supportTicketService) Create(ctx context.Context, req CreateSupportTick
 		Priority:     priority,
 		Status:       "OPEN",
 		Description:  req.Description,
+		Attachments:  strings.TrimSpace(req.Attachments),
 		HistoryLog:   initialHistory,
 		BranchID:     branchID,
 	}

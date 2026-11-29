@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"time"
 	"delivery-backend/pkg/config"
@@ -46,10 +47,11 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 	cleanUserDigits := extractDigits(userKey)
 	cleanPassword := strings.TrimSpace(req.Password)
 
-	// Demo Reviewer Account for Google Play Console App Review
+	// Demo Reviewer Account for Google Play Console App Review (opt-in via ENABLE_DEMO_REVIEWER=true only)
+	demoEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_DEMO_REVIEWER")), "true")
 	isDemoUser := (userKey == "1234596" || cleanUserDigits == "1234596" || cleanUserDigits == "0500000000" || cleanUserDigits == "500000000" || cleanUserDigits == "966500000000")
 	isDemoPass := (cleanPassword == "1234" || cleanPassword == "123456" || cleanPassword == "0000" || cleanPassword == "596")
-	if isDemoUser && isDemoPass {
+	if demoEnabled && isDemoUser && isDemoPass {
 		demoID := uuid.MustParse("00000000-0000-0000-0000-000001234596")
 		token, exp, err := jwt.GenerateToken(demoID, "demo.driver@kerd2sy.com", "EMPLOYEE", s.cfg.JWTSecret)
 		if err != nil {
@@ -276,7 +278,15 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (*L
 			empMap, empErr = s.adminRepo.FindEmployeeByLogin(ctx, claims.Email)
 		}
 		if empErr == nil && empMap != nil {
+			if rawChangedAt, ok := empMap["password_changed_at"]; ok && rawChangedAt != nil {
+				if changedAt, ok := rawChangedAt.(*time.Time); ok && changedAt != nil && !changedAt.IsZero() {
+					if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(changedAt.Add(-2*time.Second)) {
+						return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
+					}
+				}
+			}
 			delete(empMap, "password_hash")
+			delete(empMap, "password_changed_at")
 
 			empID, _ := uuid.Parse(empMap["id"].(string))
 			empName, _ := empMap["name"].(string)

@@ -63,6 +63,7 @@ type CreateEmployeeRequest struct {
 	AssignedApps             *string             `json:"assigned_apps"`
 	VehicleType              string              `json:"vehicle_type"`
 	Shift                    string              `json:"shift"`
+	WorkStatus               string              `json:"work_status"`
 	BranchID                 *uuid.UUID          `json:"branch_id"`
 	ClearBranch              bool                `json:"clear_branch"`
 	RoleID                   *uuid.UUID          `json:"role_id"`
@@ -94,6 +95,7 @@ type UpdateEmployeeRequest struct {
 	AssignedApps             *string             `json:"assigned_apps"`
 	VehicleType              string              `json:"vehicle_type"`
 	Shift                    string              `json:"shift"`
+	WorkStatus               string              `json:"work_status"`
 	BranchID                 *uuid.UUID          `json:"branch_id"`
 	ClearBranch              bool                `json:"clear_branch"`
 	RoleID                   *uuid.UUID          `json:"role_id"`

@@ -9,6 +9,12 @@ import (
 	"gorm.io/gorm"
 )
 
+type ActiveAssignmentInfo struct {
+	EmployeeID   string
+	EmployeeName string
+	StartedAt    time.Time
+}
+
 type TargetRepository interface {
 	// Identifiers
 	FindIdentifierByID(ctx context.Context, id uuid.UUID) (*Identifier, error)
@@ -20,6 +26,7 @@ type TargetRepository interface {
 	UpdateIdentifier(ctx context.Context, ident *Identifier) error
 	FindIdentifierByIDOrCode(ctx context.Context, idOrCode string) (*Identifier, error)
 	LinkEmployeeToIdentifierCode(ctx context.Context, idOrCode string, employeeID *string) error
+	GetActiveAssignments(ctx context.Context) (map[string]ActiveAssignmentInfo, error)
 	DeleteIdentifier(ctx context.Context, id uuid.UUID) error
 	DeleteAllIdentifiers(ctx context.Context) error
 
@@ -341,4 +348,37 @@ func (r *gormTargetRepository) GetDriversForIdentifier(ctx context.Context, iden
 		Where("identifier_drivers.identifier_id = ?", identifierID).
 		Find(&drivers).Error
 	return drivers, err
+}
+
+func (r *gormTargetRepository) GetActiveAssignments(ctx context.Context) (map[string]ActiveAssignmentInfo, error) {
+	out := make(map[string]ActiveAssignmentInfo)
+	var rows []struct {
+		IdentifierCode string    `gorm:"column:identifier_code"`
+		EmployeeID     string    `gorm:"column:employee_id"`
+		EmployeeName   string    `gorm:"column:employee_name"`
+		StartedAt      time.Time `gorm:"column:started_at"`
+	}
+	err := r.db.WithContext(ctx).
+		Table("identifier_assignments").
+		Select("identifier_code, employee_id, employee_name, started_at").
+		Where("ended_at IS NULL").
+		Order("started_at DESC").
+		Scan(&rows).Error
+	if err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		code := strings.ToLower(strings.TrimSpace(row.IdentifierCode))
+		if code == "" {
+			continue
+		}
+		if _, exists := out[code]; !exists {
+			out[code] = ActiveAssignmentInfo{
+				EmployeeID:   strings.TrimSpace(row.EmployeeID),
+				EmployeeName: strings.TrimSpace(row.EmployeeName),
+				StartedAt:    row.StartedAt,
+			}
+		}
+	}
+	return out, nil
 }

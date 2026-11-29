@@ -52,9 +52,11 @@ type SetLedgerImageRequest struct {
 }
 
 type CreateCustodyDayRequest struct {
-	Date        string     `json:"date" binding:"required"`
-	AddedAmount float64    `json:"added_amount"`
-	BranchID    *uuid.UUID `json:"branch_id"`
+	Date          string     `json:"date" binding:"required"`
+	AddedAmount   float64    `json:"added_amount"`
+	BranchID      *uuid.UUID `json:"branch_id"`
+	PaymentMethod string     `json:"payment_method"`
+	ImageURL      string     `json:"image_url"`
 }
 
 type CreateCustodyExpenseRequest struct {
@@ -76,9 +78,11 @@ type UpdateCustodyExpenseRequest struct {
 }
 
 type AddCustodyAmountRequest struct {
-	CustodyDayID uuid.UUID  `json:"custody_day_id" binding:"required"`
-	AddedAmount  float64    `json:"added_amount" binding:"gt=0"`
-	BranchID     *uuid.UUID `json:"branch_id"`
+	CustodyDayID  uuid.UUID  `json:"custody_day_id" binding:"required"`
+	AddedAmount   float64    `json:"added_amount" binding:"gt=0"`
+	BranchID      *uuid.UUID `json:"branch_id"`
+	PaymentMethod string     `json:"payment_method"`
+	ImageURL      string     `json:"image_url"`
 }
 
 type CustodyLogFilter struct {

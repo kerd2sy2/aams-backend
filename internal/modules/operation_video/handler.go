@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"delivery-backend/internal/service"
 	"delivery-backend/pkg/middleware"
 )
 
@@ -202,6 +203,15 @@ func (h *OperationVideoHandler) StreamVideo(c *gin.Context) {
 	}
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
+		if dm := service.GetGlobalDriveMedia(); dm != nil {
+			relPath := "operation_videos/" + filepath.Base(filePath)
+			if foundRel, ok := dm.LookupByPrefix("operation_videos/" + videoID.String() + "."); ok {
+				relPath = foundRel
+			}
+			if dm.ServeRelPath(c, relPath, true) {
+				return
+			}
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": ErrVideoFileMissing.Error()})
 		return
 	}

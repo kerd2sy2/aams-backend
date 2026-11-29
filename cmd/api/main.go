@@ -21,6 +21,7 @@ import (
 	"delivery-backend/internal/modules/hr_legal"
 	"delivery-backend/internal/modules/inventory"
 	"delivery-backend/internal/modules/maintenance"
+	"delivery-backend/internal/modules/mcp"
 	"delivery-backend/internal/modules/operation_video"
 	"delivery-backend/internal/modules/system"
 	"delivery-backend/internal/modules/target"
@@ -77,6 +78,9 @@ func main() {
 	empRepo := repository.NewEmployeeRepository(db)
 
 	storageService := service.NewStorageService(cfg)
+	driveMediaSvc := service.NewDriveMediaService(db, "./uploads")
+	service.SetGlobalDriveMedia(driveMediaSvc)
+	driveMediaSvc.Start()
 	auditRepo := repository.NewAuditRepository(db)
 	auditService := service.NewAuditService(auditRepo)
 
@@ -96,6 +100,7 @@ func main() {
 	targetModule := target.NewModule(db)
 	employeeModule := employee.NewModule(db, storageService)
 	operationVideoModule := operation_video.NewModule(db, "./uploads")
+	mcpModule := mcp.NewModule(db, cfg, adminRepo, auditService, workModule.Service)
 
 	startOperationVideoCleanupWorker(operationVideoModule.Service, "./uploads")
 
@@ -122,31 +127,34 @@ func main() {
 	r.Use(cors.New(buildCORSConfig(cfg.AllowedOrigins)))
 	r.Use(middleware.RateLimiter(25000, time.Minute))
 
-	configureStaticUploads(r)
+	configureStaticUploads(r, driveMediaSvc)
 
+	serverStartTime := time.Now()
 	registerPrivacyRoutes(r)
-	registerCoreHealthRoutes(r, db, time.Now())
+	registerCoreHealthRoutes(r, db, serverStartTime)
 	registerAppVersionRoute(r)
 
 	// 1. Unauthenticated Public Routes (Bulkhead Protected)
 	authModule.RegisterPublicRoutes(r)
 	systemModule.RegisterPublicRoutes(r)
 	hrLegalModule.RegisterPublicRoutes(r)
+	mcpModule.RegisterRoutes(r)
 
 	// 2. Protected Authenticated Routes (JWT + Per-Module Bulkhead & Context Timeout)
 	protected := r.Group("/api/v1")
 	protected.Use(middleware.AuthMiddleware(cfg.JWTSecret, adminRepo, empRepo))
 	{
-		authModule.RegisterRoutes(isolatedModuleGroup(protected, "auth", 10*time.Second))
-		employeeModule.RegisterRoutes(isolatedModuleGroup(protected, "employee", 12*time.Second))
-		workModule.RegisterRoutes(isolatedModuleGroup(protected, "work", 20*time.Second))
-		fleetModule.RegisterRoutes(isolatedModuleGroup(protected, "fleet", 12*time.Second))
-		inventoryModule.RegisterRoutes(isolatedModuleGroup(protected, "inventory", 12*time.Second))
-		maintenanceModule.RegisterRoutes(isolatedModuleGroup(protected, "maintenance", 12*time.Second))
-		attendanceModule.RegisterRoutes(isolatedModuleGroup(protected, "attendance", 12*time.Second))
-		custodyModule.RegisterRoutes(isolatedModuleGroup(protected, "custody", 15*time.Second))
-		hrLegalModule.RegisterRoutes(isolatedModuleGroup(protected, "hr_legal", 15*time.Second))
-		ticketModule.RegisterRoutes(isolatedModuleGroup(protected, "ticket", 12*time.Second))
+		registerProtectedSystemPerformanceRoute(protected, db, serverStartTime)
+		authModule.RegisterRoutes(isolatedModuleGroup(protected, "auth", 15*time.Second))
+		employeeModule.RegisterRoutes(isolatedModuleGroup(protected, "employee", 25*time.Second))
+		workModule.RegisterRoutes(isolatedModuleGroup(protected, "work", 45*time.Second))
+		fleetModule.RegisterRoutes(isolatedModuleGroup(protected, "fleet", 25*time.Second))
+		inventoryModule.RegisterRoutes(isolatedModuleGroup(protected, "inventory", 20*time.Second))
+		maintenanceModule.RegisterRoutes(isolatedModuleGroup(protected, "maintenance", 20*time.Second))
+		attendanceModule.RegisterRoutes(isolatedModuleGroup(protected, "attendance", 20*time.Second))
+		custodyModule.RegisterRoutes(isolatedModuleGroup(protected, "custody", 30*time.Second))
+		hrLegalModule.RegisterRoutes(isolatedModuleGroup(protected, "hr_legal", 25*time.Second))
+		ticketModule.RegisterRoutes(isolatedModuleGroup(protected, "ticket", 45*time.Second))
 		targetModule.RegisterRoutes(isolatedModuleGroup(protected, "target", 30*time.Second))
 		systemModule.RegisterRoutes(isolatedModuleGroup(protected, "system", 15*time.Second))
 		operationVideoModule.RegisterRoutes(isolatedModuleGroup(protected, "operation_video", 45*time.Second))
@@ -173,6 +181,7 @@ func main() {
 	log.Println("Shutting down server...")
 
 	backupSvc.Stop()
+	driveMediaSvc.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -188,7 +197,7 @@ func main() {
 
 // configureStaticUploads serves public uploaded assets while blocking direct static
 // access to protected operation videos (which must flow through RBAC stream routes).
-func configureStaticUploads(r *gin.Engine) {
+func configureStaticUploads(r *gin.Engine, driveMedia ...*service.DriveMediaService) {
 	r.Use(func(c *gin.Context) {
 		cleanPath := strings.ToLower(path.Clean(c.Request.URL.Path))
 		if strings.HasPrefix(cleanPath, "/uploads/operation_videos") ||
@@ -199,6 +208,14 @@ func configureStaticUploads(r *gin.Engine) {
 		}
 		c.Next()
 	})
+	if len(driveMedia) > 0 && driveMedia[0] != nil {
+		dm := driveMedia[0]
+		r.GET("/uploads/*filepath", dm.ServeUpload)
+		r.HEAD("/uploads/*filepath", dm.ServeUpload)
+		r.GET("/api/v1/uploads/*filepath", dm.ServeUpload)
+		r.HEAD("/api/v1/uploads/*filepath", dm.ServeUpload)
+		return
+	}
 	r.Static("/uploads", "./uploads")
 	r.Static("/api/v1/uploads", "./uploads")
 }
@@ -232,7 +249,7 @@ func buildCORSConfig(rawAllowedOrigins string) cors.Config {
 			return origin == "https://kerd2sy.com" || (strings.HasPrefix(origin, "https://") && strings.HasSuffix(origin, ".kerd2sy.com"))
 		}
 	}
-	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "Accept", "X-Requested-With", "X-Branch-ID", "X-App-ID", "X-App-Name", "Cache-Control", "Pragma"}
+	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "Accept", "X-Requested-With", "X-Branch-ID", "X-App-ID", "X-App-Name", "Cache-Control", "Pragma", "Mcp-Session-Id", "MCP-Protocol-Version"}
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 	return corsConfig
 }

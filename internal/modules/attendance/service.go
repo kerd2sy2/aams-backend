@@ -38,6 +38,7 @@ type EmployeeFinder interface {
 type AttendanceService interface {
 	IAttendanceContract
 	GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error)
+	GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error)
 	ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error)
 }
 
@@ -51,6 +52,26 @@ func NewAttendanceService(repo AttendanceRepository, employeeFinder EmployeeFind
 		repo:           repo,
 		employeeFinder: employeeFinder,
 	}
+}
+
+func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error) {
+	if len(month) < 7 {
+		month = time.Now().Format("2006-01")
+	}
+	records, err := s.repo.FindByEmployeeAndMonth(ctx, employeeID, month[:7])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AttendanceStatusDTO, 0, len(records))
+	for _, r := range records {
+		out = append(out, AttendanceStatusDTO{
+			EmployeeID: r.EmployeeID,
+			Date:       r.Date,
+			Status:     r.Status,
+			Note:       r.Note,
+		})
+	}
+	return out, nil
 }
 
 func (s *attendanceService) GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error) {

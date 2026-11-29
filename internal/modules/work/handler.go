@@ -300,6 +300,31 @@ func (h *WorkHandler) CheckOilChange(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+func (h *WorkHandler) GetOilHistory(c *gin.Context) {
+	empIDStr := c.Query("employee_id")
+	empID, _ := uuid.Parse(empIDStr)
+	if isEmp, _ := c.Get("is_employee"); isEmp == true {
+		if authEmpID, exists := c.Get("employee_id"); exists {
+			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
+				empID = aUUID
+			}
+		}
+	}
+
+	motorcycleNumber := c.Query("motorcycle_number")
+	if motorcycleNumber == "" {
+		motorcycleNumber = c.Query("plate")
+	}
+
+	res, err := h.svc.GetOilChangeHistory(c.Request.Context(), empID, motorcycleNumber)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, res)
+}
+
 func isSupervisorOrAdminRole(role string) bool {
 	switch strings.ToUpper(strings.TrimSpace(role)) {
 	case "SUPERVISOR", "ADMIN", "SUPER_ADMIN", "OWNER", "GENERAL_MANAGER", "OPERATIONS_MANAGER":

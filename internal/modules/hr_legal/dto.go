@@ -73,6 +73,10 @@ type InvestigationResponse struct {
 	RejectedByUsername string     `json:"rejected_by_username"`
 	ApprovedAt         *time.Time `json:"approved_at"`
 	RejectedAt         *time.Time `json:"rejected_at"`
+	DisbursementAt     string     `json:"disbursement_at,omitempty"`
+	DisbursedBy        *uuid.UUID `json:"disbursed_by,omitempty"`
+	DisbursedByName    string     `json:"disbursed_by_name,omitempty"`
+	DisbursedAt        *time.Time `json:"disbursed_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at,omitempty"`
 }

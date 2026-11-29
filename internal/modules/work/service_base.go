@@ -52,6 +52,7 @@ type ExternalVehicleProvider interface {
 	UpdateVehicleKM(ctx context.Context, plateNumber string, km float64) error
 	HasActiveMaintenance(ctx context.Context, motorcycleNumber string) (bool, error)
 	EnsureVehicleExists(ctx context.Context, plateNumber string, vehicleType string, branchID *uuid.UUID, startKM float64) (*VehicleData, error)
+	GetOilHistoryRaw(ctx context.Context, plateNumber string) ([]rawOilTxRow, []rawShiftRow, error)
 }
 
 type StorageProvider interface {
@@ -68,6 +69,7 @@ type WorkService interface {
 	ScanPlateImage(ctx context.Context, imageBase64 string) (map[string]interface{}, error)
 	RecordPlateFeedback(ctx context.Context, req PlateFeedbackRequest) error
 	CheckOilChange(ctx context.Context, empID uuid.UUID, motorcycleNumber string) (*OilChangeCheckResponse, error)
+	GetOilChangeHistory(ctx context.Context, empID uuid.UUID, motorcycleNumber string) (*OilHistoryResponse, error)
 	GetSessionByID(ctx context.Context, sessionID uuid.UUID) (*WorkSession, error)
 	GetActiveSessions(ctx context.Context, branchID *uuid.UUID) ([]WorkSession, error)
 	SupervisorStartShift(ctx context.Context, req SupervisorStartShiftRequest, supervisorID uuid.UUID, supervisorName, supervisorRole string, supervisorBranchID *uuid.UUID) (*WorkSession, error)

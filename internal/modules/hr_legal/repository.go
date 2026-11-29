@@ -17,6 +17,10 @@ type HRLegalRepository interface {
 	DeleteInvestigation(ctx context.Context, id uuid.UUID) error
 	FindInvestigations(ctx context.Context, branchID *uuid.UUID) ([]Investigation, error)
 	FindInvestigationByID(ctx context.Context, id uuid.UUID) (*Investigation, error)
+	FindEmployeeAdvances(ctx context.Context, empID uuid.UUID) ([]Investigation, error)
+	FindDefaultAdminForBranch(ctx context.Context, branchID *uuid.UUID) (uuid.UUID, error)
+	FindEmployeePushInfo(ctx context.Context, empID uuid.UUID) (name string, branchID *uuid.UUID, fcmToken string, lang string)
+	FindBranchSupervisorPushTokens(ctx context.Context, branchID *uuid.UUID) (supervisorEmpIDs []uuid.UUID, tokens []string)
 	CountPendingInvestigations(ctx context.Context) (int64, error)
 
 	// Document

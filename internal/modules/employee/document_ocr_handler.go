@@ -173,7 +173,7 @@ func resolveDocumentImageBase64(rawB64, imageURL string) (string, error) {
 		return "", fmt.Errorf("missing image")
 	}
 
-	// Fast local disk read for /uploads/... files on this server
+	// Fast local disk read for /uploads/... files on this server, with local backend Drive-proxy fallback
 	if idx := strings.Index(u, "/uploads/"); idx >= 0 {
 		rel := strings.TrimPrefix(u[idx:], "/")
 		rel = filepath.Clean(rel)
@@ -184,6 +184,13 @@ func resolveDocumentImageBase64(rawB64, imageURL string) (string, error) {
 					return base64.StdEncoding.EncodeToString(data), nil
 				}
 			}
+		}
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			port := strings.TrimSpace(os.Getenv("PORT"))
+			if port == "" {
+				port = "8081"
+			}
+			u = fmt.Sprintf("http://127.0.0.1:%s%s", port, u[idx:])
 		}
 	}
 

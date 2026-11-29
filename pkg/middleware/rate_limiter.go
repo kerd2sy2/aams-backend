@@ -108,9 +108,8 @@ func StrictLoginLimiter() gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
-		if isLoopback(ip) {
-			c.Next()
-			return
+		if ip == "" {
+			ip = "unknown"
 		}
 
 		if !allowVisitor(&mu, attempts, ip, maxAttempts, window) {

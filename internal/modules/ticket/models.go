@@ -23,6 +23,7 @@ type SupportTicket struct {
 	Priority     string         `gorm:"type:varchar(20);default:'MEDIUM';index" json:"priority"`
 	Status       string         `gorm:"type:varchar(30);default:'OPEN';index" json:"status"`
 	Description   string         `gorm:"type:text;not null" json:"description"`
+	Attachments   string         `gorm:"type:text;default:''" json:"attachments"`
 	Resolution    string         `gorm:"type:text" json:"resolution"`
 	RepliedByName string         `gorm:"type:varchar(120);default:''" json:"replied_by_name"`
 	RepliedAt     *time.Time     `json:"replied_at,omitempty"`

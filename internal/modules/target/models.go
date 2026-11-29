@@ -15,6 +15,7 @@ type Identifier struct {
 	AppName       string         `gorm:"type:varchar(50);index;default:''" json:"app_name"`
 	Branch        string         `gorm:"type:varchar(50);index;default:''" json:"branch,omitempty"`
 	Code          string         `gorm:"type:varchar(50);index" json:"code,omitempty"`
+	ImageURL      string         `gorm:"type:text;column:image_url" json:"image_url,omitempty"`
 	MonthlyTarget int            `gorm:"default:460" json:"monthly_target"`
 	DailyTarget   int            `gorm:"default:18" json:"daily_target"`
 	IsActive      bool           `gorm:"default:true" json:"is_active"`

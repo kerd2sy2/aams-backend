@@ -149,6 +149,7 @@ func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login str
 		Shift              string     `gorm:"column:shift"`
 		PasswordHash       string     `gorm:"column:password_hash"`
 		MustChangePassword bool       `gorm:"column:must_change_password"`
+		PasswordChangedAt  *time.Time `gorm:"column:password_changed_at"`
 		BranchID           *uuid.UUID `gorm:"column:branch_id"`
 		BranchName         string     `gorm:"column:branch_name"`
 		Permissions        string     `gorm:"column:permissions"`
@@ -157,7 +158,7 @@ func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login str
 	variations := NormalizeSaudiPhoneVariations(login)
 
 	query := r.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.password_hash, employees.must_change_password, employees.branch_id, branches.name as branch_name, employees.permissions").
+		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.password_hash, employees.must_change_password, employees.password_changed_at, employees.branch_id, branches.name as branch_name, employees.permissions").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id")
 
 	if parsedID, err := uuid.Parse(strings.TrimSpace(login)); err == nil && parsedID != uuid.Nil {
@@ -194,6 +195,7 @@ func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login str
 		"role":                 emp.JobRole,
 		"password_hash":        emp.PasswordHash,
 		"must_change_password": emp.MustChangePassword,
+		"password_changed_at":  emp.PasswordChangedAt,
 		"permissions":          emp.Permissions,
 	}
 	if emp.BranchID != nil {

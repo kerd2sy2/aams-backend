@@ -39,6 +39,8 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 		return nil, err
 	}
 
+	activeAssignments, _ := s.targetRepo.GetActiveAssignments(ctx)
+
 	branch = strings.TrimSpace(branch)
 
 	maxOrderDay := 0
@@ -231,12 +233,27 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 			identCode = ident.Name
 		}
 
+		var currentAssignedAt *time.Time
+		currentEmpID := ""
+		currentEmpName := ""
+		if identCode != "" {
+			if info, ok := activeAssignments[strings.ToLower(strings.TrimSpace(identCode))]; ok {
+				if !info.StartedAt.IsZero() {
+					tCopy := info.StartedAt
+					currentAssignedAt = &tCopy
+				}
+				currentEmpID = info.EmployeeID
+				currentEmpName = info.EmployeeName
+			}
+		}
+
 		dtoItem := IdentifierPerformanceDTO{
 			ID:                       ident.ID,
 			Name:                     ident.Name,
 			AppName:                  appName,
 			Branch:                   ident.Branch,
 			Code:                     identCode,
+			ImageURL:                 ident.ImageURL,
 			DriverName:               driverName,
 			TodayOrders:              todayOrders,
 			WeekOrders:               weekOrders,
@@ -252,6 +269,9 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 			IsQualified:              isQualified,
 			IsActive:                 ident.IsActive,
 			AccountStatus:            ident.AccountStatus,
+			CurrentAssignedAt:        currentAssignedAt,
+			CurrentEmployeeID:        currentEmpID,
+			CurrentEmployeeName:      currentEmpName,
 		}
 		if dtoItem.AccountStatus == "" {
 			if ident.IsActive {

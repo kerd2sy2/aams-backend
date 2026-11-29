@@ -97,6 +97,7 @@ func NewModule(db *gorm.DB) *Module {
 }
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
+	rg.GET("/attendance/my-month", m.Handler.GetMyMonthAttendance)
 	rg.GET("/attendance", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetAttendance)
 	rg.POST("/attendance/:employee_id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ToggleAttendance)
 }

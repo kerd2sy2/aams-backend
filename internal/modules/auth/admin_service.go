@@ -300,4 +300,4 @@ func (s *adminService) PromoteEmployee(ctx context.Context, req PromoteEmployeeR
 	return newAdmin, nil
 }
 
-// BranchService
+// BranchService

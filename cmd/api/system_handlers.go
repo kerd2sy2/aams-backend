@@ -57,9 +57,11 @@ func registerCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.T
 			"timestamp": time.Now().Format(time.RFC3339),
 		})
 	})
+}
 
-	// Server performance & health metrics endpoint (used by Admin Dashboard)
-	r.GET("/api/v1/system/performance", func(c *gin.Context) {
+func registerProtectedSystemPerformanceRoute(rg *gin.RouterGroup, db *gorm.DB, serverStartTime time.Time) {
+	// Server performance & health metrics endpoint (restricted to Admin/Executive roles)
+	rg.GET("/system/performance", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"), func(c *gin.Context) {
 		var mem runtime.MemStats
 		runtime.ReadMemStats(&mem)
 

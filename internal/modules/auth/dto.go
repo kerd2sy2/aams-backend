@@ -62,6 +62,7 @@ type GoogleLoginRequest struct {
 	Email    string `json:"email" binding:"required"`
 	GoogleID string `json:"google_id"`
 	Token    string `json:"token"`
+	IDToken  string `json:"id_token"`
 }
 
 type GoogleLinkRequest struct {

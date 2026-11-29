@@ -17,6 +17,7 @@ type Module struct {
 }
 
 func NewModule(db *gorm.DB) *Module {
+	_ = db.AutoMigrate(&Investigation{})
 	repo := NewHRLegalRepository(db)
 	svc := NewHRLegalService(repo)
 	h := NewHRLegalHandler(svc)
@@ -40,13 +41,19 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	// 1. Investigations
-	rg.POST("/investigations", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.CreateInvestigation)
-	rg.GET("/investigations", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetAllInvestigations)
-	rg.GET("/investigations/pending-count", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetPendingInvestigationCount)
-	rg.GET("/investigations/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetInvestigationByID)
-	rg.PUT("/investigations/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.UpdateInvestigation)
+	rg.POST("/investigations", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR"}, "investigations.create"), m.Handler.CreateInvestigation)
+	rg.GET("/investigations", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR"}, "investigations.view", "investigations.approve"), m.Handler.GetAllInvestigations)
+	rg.GET("/investigations/pending-count", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR"}, "investigations.view", "investigations.approve"), m.Handler.GetPendingInvestigationCount)
+	rg.GET("/investigations/:id", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR"}, "investigations.view", "investigations.approve"), m.Handler.GetInvestigationByID)
+	rg.PUT("/investigations/:id", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR"}, "investigations.approve", "investigations.create"), m.Handler.UpdateInvestigation)
 	rg.DELETE("/investigations/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN"), m.Handler.DeleteInvestigation)
-	rg.POST("/investigations/:id/approve", middleware.RequireRoles("SUPER_ADMIN", "ADMIN"), m.Handler.ApproveInvestigation)
+	rg.POST("/investigations/:id/approve", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "investigations.approve"), m.Handler.ApproveInvestigation)
+	rg.POST("/investigations/:id/reject", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "investigations.approve"), m.Handler.RejectInvestigation)
+	rg.POST("/investigations/:id/disburse", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR", "OWNER", "GENERAL_MANAGER"}, "investigations.create", "investigations.approve"), m.Handler.DisburseAdvance)
+
+	// 1b. Employee Self-Service Financial Advances (300 SAR/month cap; Admins may increase via /investigations/:id)
+	rg.GET("/advances/me", m.Handler.GetMyAdvances)
+	rg.POST("/advances/request", m.Handler.RequestMyAdvance)
 
 	// 2. Documents
 	rg.GET("/documents", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetAllDocuments)

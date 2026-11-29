@@ -22,22 +22,22 @@ var (
 )
 
 // getOperationalWindow returns the start and end of the current operational business day.
-// The operational day cut-off is 10:00 AM (Asia/Riyadh timezone).
+// The operational day cut-off is 06:00 AM (Asia/Riyadh timezone): [06:00 AM -> next day 06:00 AM).
 func getOperationalWindow(t time.Time) (time.Time, time.Time) {
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	now := t.In(riyadh)
-	cutoffHour := 10
+	cutoffHour := 6
 
 	var start time.Time
 	var end time.Time
 
 	if now.Hour() < cutoffHour {
 		yesterday := now.AddDate(0, 0, -1)
-		start = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, riyadh)
+		start = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), cutoffHour, 0, 0, 0, riyadh)
 		end = time.Date(now.Year(), now.Month(), now.Day(), cutoffHour, 0, 0, 0, riyadh)
 	} else {
 		tomorrow := now.AddDate(0, 0, 1)
-		start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, riyadh)
+		start = time.Date(now.Year(), now.Month(), now.Day(), cutoffHour, 0, 0, 0, riyadh)
 		end = time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), cutoffHour, 0, 0, 0, riyadh)
 	}
 	return start, end

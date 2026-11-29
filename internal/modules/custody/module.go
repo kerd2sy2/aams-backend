@@ -32,7 +32,7 @@ func NewModule(db *gorm.DB, storage ...StorageProvider) *Module {
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	c := rg.Group("/custody")
-	c.Use(middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "SUPERVISOR", "ACCOUNTANT"}, "apps.ohda", "app.ohda", "custody", "custody.access", "custody.view", "custody.add", "custody.expense", "custody.manage"))
+	c.Use(middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "ACCOUNTANT"}, "apps.ohda", "app.ohda", "custody", "custody.access", "custody.view", "custody.add", "custody.expense", "custody.manage"))
 	{
 		c.GET("", m.Handler.List)
 		c.POST("", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN"}, "custody.create", "custody.add", "custody.manage"), m.Handler.Create)

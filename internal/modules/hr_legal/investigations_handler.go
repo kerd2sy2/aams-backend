@@ -2,6 +2,8 @@ package hr_legal
 
 import (
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -97,7 +99,20 @@ func (h *HRLegalHandler) GetInvestigationByID(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+func maskNationalID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= 4 {
+		return "****"
+	}
+	return strings.Repeat("*", len(trimmed)-4) + trimmed[len(trimmed)-4:]
+}
+
 func (h *HRLegalHandler) GetPublicByID(c *gin.Context) {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("DISABLE_PUBLIC_HR_DOCS")), "true") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "الوصول العام للوثائق معطّل"})
+		return
+	}
+
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
@@ -109,7 +124,21 @@ func (h *HRLegalHandler) GetPublicByID(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "الوثيقة غير موجودة"})
 		return
 	}
-	c.JSON(http.StatusOK, resp)
+
+	// Redact sensitive PII and internal identifiers on unauthenticated public share links
+	sanitized := *resp
+	if sanitized.NationalID != "" {
+		sanitized.NationalID = maskNationalID(sanitized.NationalID)
+	}
+	sanitized.SupervisorID = uuid.Nil
+	sanitized.ApprovedBy = nil
+	sanitized.ApprovedByUsername = ""
+	sanitized.RejectedByUsername = ""
+	sanitized.DisbursedBy = nil
+
+	c.Header("Cache-Control", "private, no-store, no-cache, must-revalidate")
+	c.Header("X-Robots-Tag", "noindex, nofollow")
+	c.JSON(http.StatusOK, &sanitized)
 }
 
 func (h *HRLegalHandler) ApproveInvestigation(c *gin.Context) {
@@ -119,6 +148,11 @@ func (h *HRLegalHandler) ApproveInvestigation(c *gin.Context) {
 		return
 	}
 
+	var body struct {
+		DisbursementAt string `json:"disbursement_at"`
+	}
+	_ = c.ShouldBindJSON(&body)
+
 	adminIDVal, _ := c.Get("admin_id")
 	adminID, _ := adminIDVal.(uuid.UUID)
 	adminName := c.GetString("admin_name")
@@ -127,7 +161,7 @@ func (h *HRLegalHandler) ApproveInvestigation(c *gin.Context) {
 		adminUsername = c.GetString("admin_email")
 	}
 
-	resp, err := h.svc.ApproveInvestigation(c.Request.Context(), id, adminID, adminName, adminUsername)
+	resp, err := h.svc.ApproveInvestigation(c.Request.Context(), id, adminID, adminName, adminUsername, body.DisbursementAt)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

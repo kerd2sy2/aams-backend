@@ -11,6 +11,7 @@ type Module struct {
 	TargetService      TargetService
 	ExcelImportService ExcelImportService
 	Handler            *TargetHandler
+	db                 *gorm.DB
 }
 
 func NewModule(db *gorm.DB) *Module {
@@ -23,16 +24,19 @@ func NewModule(db *gorm.DB) *Module {
 		TargetService:      targetSvc,
 		ExcelImportService: excelSvc,
 		Handler:            handler,
+		db:                 db,
 	}
 }
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	// 10. Identifier Target & Excel Import System
 	targetRoutes := rg.Group("/target")
+	targetRoutes.Use(middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR", "ACCOUNTANT", "OWNER", "GENERAL_MANAGER"))
 	{
-		// Read & Dashboard access for Admin and Supervisor
+		// Read & Dashboard access for Management, Supervisors, and Accountants only
 		targetRoutes.GET("/dashboard", m.Handler.GetDashboardSummary)
 		targetRoutes.GET("/identifiers", m.Handler.ListIdentifiers)
+		targetRoutes.GET("/identifiers/history", m.Handler.GetIdentifierHistory(m.db))
 		targetRoutes.GET("/identifiers/:id", m.Handler.GetIdentifierDetails)
 		targetRoutes.GET("/drivers", m.Handler.ListDrivers)
 		targetRoutes.GET("/alerts", m.Handler.ListAlerts)

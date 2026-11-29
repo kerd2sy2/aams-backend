@@ -3,12 +3,11 @@ package auth
 import (
 	"context"
 	"crypto/rand"
-
 	"errors"
 	"fmt"
 	"math/big"
-
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,23 +16,80 @@ import (
 	"delivery-backend/pkg/jwt"
 )
 
+const (
+	maxOTPFailedAttempts = 5
+	otpLockoutWindow     = 10 * time.Minute
+)
+
+type otpAttemptState struct {
+	failures  int
+	windowEnd time.Time
+}
+
 type otpService struct {
 	otpRepo OTPRepository
 	cfg     *config.Config
+	mu      sync.Mutex
+	failed  map[string]*otpAttemptState
 }
 
 func NewOTPService(otpRepo OTPRepository, cfg *config.Config) OTPService {
-	return &otpService{otpRepo: otpRepo, cfg: cfg}
+	return &otpService{
+		otpRepo: otpRepo,
+		cfg:     cfg,
+		failed:  make(map[string]*otpAttemptState),
+	}
+}
+
+func (s *otpService) isLockedOut(nationalID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.failed[nationalID]
+	if !ok {
+		return false
+	}
+	if time.Now().After(st.windowEnd) {
+		delete(s.failed, nationalID)
+		return false
+	}
+	return st.failures >= maxOTPFailedAttempts
+}
+
+func (s *otpService) recordFailure(ctx context.Context, nationalID string) {
+	s.mu.Lock()
+	now := time.Now()
+	st, ok := s.failed[nationalID]
+	if !ok || now.After(st.windowEnd) {
+		st = &otpAttemptState{failures: 1, windowEnd: now.Add(otpLockoutWindow)}
+		s.failed[nationalID] = st
+	} else {
+		st.failures++
+	}
+	shouldInvalidate := st.failures >= maxOTPFailedAttempts
+	s.mu.Unlock()
+
+	if shouldInvalidate && s.otpRepo != nil {
+		_ = s.otpRepo.InvalidatePrevious(ctx, nationalID)
+	}
+}
+
+func (s *otpService) clearFailures(nationalID string) {
+	s.mu.Lock()
+	delete(s.failed, nationalID)
+	s.mu.Unlock()
 }
 
 func (s *otpService) RequestOTP(ctx context.Context, req RequestOTPRequest) (*RequestOTPResponse, error) {
 	_ = s.otpRepo.InvalidatePrevious(ctx, req.NationalID)
 
-	// Generate 4-digit code (1000 - 9999) to match mobile app input
-	n, _ := rand.Int(rand.Reader, big.NewInt(9000))
-	code := fmt.Sprintf("%04d", n.Int64()+1000)
+	// Generate 6-digit cryptographically random code (100000 - 999999)
+	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	if err != nil {
+		return nil, errors.New("فشل توليد رمز التحقق")
+	}
+	code := fmt.Sprintf("%06d", n.Int64()+100000)
 
-	exp := time.Now().Add(10 * time.Minute)
+	exp := time.Now().Add(5 * time.Minute)
 	otp := &OTPRequest{
 		NationalID: req.NationalID,
 		OTPCode:    code,
@@ -57,56 +113,38 @@ func (s *otpService) RequestOTP(ctx context.Context, req RequestOTPRequest) (*Re
 }
 
 func (s *otpService) VerifyOTP(ctx context.Context, req VerifyOTPRequest) (*LoginResponse, error) {
-	// Support Demo Review OTP (1234 / 123456) for Google Play Console App Reviewers
+	natID := strings.TrimSpace(req.NationalID)
 	cleanCode := strings.TrimSpace(req.OTPCode)
-	if cleanCode == "1234" || cleanCode == "123456" || cleanCode == "0000" {
-		demoID := uuid.MustParse("00000000-0000-0000-0000-000001234596")
-		token, exp, err := jwt.GenerateToken(demoID, req.NationalID, "EMPLOYEE", s.cfg.JWTSecret)
-		if err != nil {
-			return nil, err
-		}
-		demoEmp := map[string]interface{}{
-			"id":                demoID.String(),
-			"name":              "تست جوجل",
-			"national_id":       req.NationalID,
-			"employee_number":   "EMP-1234596",
-			"job_role":          "DRIVER",
-			"motorcycle_number": "7777",
-			"key_number":        "KEY-01",
-			"phone":             "0500000000",
-			"branch_name":       "الفرع الرئيسي",
-			"shift":             "morning",
-			"vehicle_type":      "motorcycle",
-			"is_employee":       true,
-			"role":              "DRIVER",
-		}
-		return &LoginResponse{
-			Token:        token,
-			AccessToken:  token,
-			RefreshToken: token,
-			ExpiresAt:    exp,
-			Type:         "employee",
-			IsEmployee:   true,
-			Employee:     demoEmp,
-		}, nil
+	if natID == "" || cleanCode == "" {
+		return nil, errors.New("رقم الهوية ورمز التحقق مطلوبان")
 	}
 
-	otp, err := s.otpRepo.FindByCode(ctx, req.NationalID, req.OTPCode)
+	if s.isLockedOut(natID) {
+		return nil, errors.New("تم تجاوز الحد الأقصى لمحاولات التحقق. يرجى طلب رمز جديد لاحقاً")
+	}
+
+	otp, err := s.otpRepo.FindByCode(ctx, natID, cleanCode)
 	if err != nil || otp == nil {
+		s.recordFailure(ctx, natID)
 		return nil, errors.New("رمز التحقق غير صحيح أو منتهي الصلاحية")
 	}
 
+	s.clearFailures(natID)
 	otp.Status = "VERIFIED"
 	_ = s.otpRepo.Update(ctx, otp)
 
 	// Resolve Employee ID and Full Profile
 	var empID uuid.UUID
+	var empName string
 	var empData map[string]interface{}
-	if emp, fErr := s.otpRepo.FindEmployeeByNationalID(ctx, req.NationalID); fErr == nil && emp != nil {
+	if emp, fErr := s.otpRepo.FindEmployeeByNationalID(ctx, natID); fErr == nil && emp != nil {
 		if idStr, ok := emp["id"].(string); ok {
 			if parsed, pErr := uuid.Parse(idStr); pErr == nil {
 				empID = parsed
 			}
+		}
+		if n, ok := emp["name"].(string); ok {
+			empName = n
 		}
 		empData = emp
 	}
@@ -117,6 +155,7 @@ func (s *otpService) VerifyOTP(ctx context.Context, req VerifyOTPRequest) (*Logi
 		} else {
 			empID = otp.ID
 		}
+		empName = otp.EmployeeName
 		empData = map[string]interface{}{
 			"id":          empID.String(),
 			"name":        otp.EmployeeName,
@@ -128,15 +167,24 @@ func (s *otpService) VerifyOTP(ctx context.Context, req VerifyOTPRequest) (*Logi
 		}
 	}
 
-	token, exp, err := jwt.GenerateToken(empID, req.NationalID, "EMPLOYEE", s.cfg.JWTSecret)
+	token, refreshToken, err := jwt.GenerateTokens(
+		empID,
+		natID,
+		empName,
+		"EMPLOYEE",
+		nil,
+		s.cfg.JWTSecret,
+		s.cfg.JWTRefreshSecret,
+	)
 	if err != nil {
 		return nil, err
 	}
+	exp := time.Now().Add(7 * 24 * time.Hour)
 
 	return &LoginResponse{
 		Token:        token,
 		AccessToken:  token,
-		RefreshToken: token,
+		RefreshToken: refreshToken,
 		ExpiresAt:    exp,
 		Type:         "employee",
 		IsEmployee:   true,
@@ -164,5 +212,3 @@ func (s *otpService) GetDevices(ctx context.Context, nationalID string) ([]map[s
 func (s *otpService) RevokeDevice(ctx context.Context, nationalID, deviceUUID string) error {
 	return s.otpRepo.RevokeDevice(ctx, nationalID, deviceUUID)
 }
-
-// RoleService

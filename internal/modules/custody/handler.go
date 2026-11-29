@@ -39,17 +39,7 @@ func custodyBranchID(c *gin.Context) *uuid.UUID {
 		}
 		return scope.BranchID
 	}
-
-	if s := c.Query("branch_id"); s != "" {
-		if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
-			return &id
-		}
-	}
-	if s := c.GetHeader("X-Branch-ID"); s != "" {
-		if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
-			return &id
-		}
-	}
+	// Never trust client-supplied branch headers/params when ResolveBranchScope fails
 	return nil
 }
 
@@ -231,8 +221,9 @@ func (h *CustodyHandler) DeleteLog(c *gin.Context) {
 		return
 	}
 
+	branchID := custodyBranchID(c)
 	adminID, adminName, adminUsername := getAdminInfo(c)
-	if err := h.svc.DeleteLog(c.Request.Context(), id, adminID, adminName, adminUsername); err != nil {
+	if err := h.svc.DeleteLog(c.Request.Context(), id, branchID, adminID, adminName, adminUsername); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

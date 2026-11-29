@@ -1,14 +1,13 @@
 package auth
 
 import (
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	
-	
-	
 	sharedRepo "delivery-backend/internal/repository"
 	"delivery-backend/pkg/config"
 	"delivery-backend/pkg/middleware"
@@ -67,8 +66,11 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 		apiV1.POST("/refresh", m.AuthHandler.RefreshToken)
 		apiV1.POST("/auth/refresh", m.AuthHandler.RefreshToken)
 		apiV1.POST("/auth/google/login", middleware.StrictLoginLimiter(), m.AuthHandler.GoogleLogin)
-		apiV1.POST("/auth/request-otp", middleware.StrictLoginLimiter(), m.OTPHandler.RequestOTP)
-		apiV1.POST("/auth/verify-otp", middleware.StrictLoginLimiter(), m.OTPHandler.VerifyOTP)
+		// OTP login routes are disabled by default; enable only if ENABLE_OTP_LOGIN=true is explicitly set.
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_OTP_LOGIN")), "true") {
+			apiV1.POST("/auth/request-otp", middleware.StrictLoginLimiter(), m.OTPHandler.RequestOTP)
+			apiV1.POST("/auth/verify-otp", middleware.StrictLoginLimiter(), m.OTPHandler.VerifyOTP)
+		}
 	}
 
 	// Compatibility aliases

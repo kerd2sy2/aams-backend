@@ -26,6 +26,7 @@ type EmployeeService interface {
 	GetLocations(ctx context.Context, branchID *uuid.UUID) ([]EmployeeLocationDTO, error)
 	UpdateLocation(ctx context.Context, id uuid.UUID, req UpdateLocationRequest) error
 	SetPhone(ctx context.Context, id uuid.UUID, phone string) error
+	SetWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error
 	SetLocalizedName(ctx context.Context, id uuid.UUID, lang, name string) (string, error)
 	UpdateMyProfile(ctx context.Context, id uuid.UUID, req UpdateMyProfileRequest) (*Employee, error)
 	SaveVehicleRegistrationImage(ctx context.Context, empID uuid.UUID, plate, plateDigits, imageURL string) error
@@ -193,20 +194,30 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 			emp.VehicleRegistrationImage = s.repo.FindVehicleRegistrationByPlate(ctx, newPlate)
 		}
 	}
-	if req.ApplicationID != "" {
-		emp.ApplicationID = req.ApplicationID
-	}
-	if req.ApplicationType != "" {
-		emp.ApplicationType = req.ApplicationType
-	}
+	oldAssignedApps := emp.AssignedApps
+	oldAppType := emp.ApplicationType
+	oldAppID := emp.ApplicationID
+
 	if req.AssignedApps != nil {
 		emp.AssignedApps = *req.AssignedApps
+		emp.ApplicationID = req.ApplicationID
+		emp.ApplicationType = req.ApplicationType
+	} else {
+		if req.ApplicationID != "" {
+			emp.ApplicationID = req.ApplicationID
+		}
+		if req.ApplicationType != "" {
+			emp.ApplicationType = req.ApplicationType
+		}
 	}
 	if req.VehicleType != "" {
 		emp.VehicleType = req.VehicleType
 	}
 	if req.Shift != "" {
 		emp.Shift = req.Shift
+	}
+	if ws := strings.ToUpper(strings.TrimSpace(req.WorkStatus)); ws == "ACTIVE" || ws == "SICK_LEAVE" || ws == "DOC_ISSUE" {
+		emp.WorkStatus = ws
 	}
 	if req.ClearBranch {
 		emp.BranchID = nil
@@ -228,6 +239,18 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 	if err := s.repo.Update(ctx, emp); err != nil {
 		return nil, fmt.Errorf("فشل في تحديث بيانات الموظف: %w", err)
 	}
+
+	s.repo.SyncIdentifierAssignments(
+		ctx,
+		emp.ID,
+		emp.Name,
+		oldAssignedApps,
+		oldAppType,
+		oldAppID,
+		emp.AssignedApps,
+		emp.ApplicationType,
+		emp.ApplicationID,
+	)
 
 	// Bidirectional sync: keep any Admin linked to this Employee aligned
 	if s.adminRepo != nil {
@@ -284,6 +307,14 @@ func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req 
 
 func (s *employeeService) SetPhone(ctx context.Context, id uuid.UUID, phone string) error {
 	return s.repo.UpdatePhone(ctx, id, phone)
+}
+
+func (s *employeeService) SetWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error {
+	ws := strings.ToUpper(strings.TrimSpace(workStatus))
+	if ws != "ACTIVE" && ws != "SICK_LEAVE" && ws != "DOC_ISSUE" {
+		return errors.New("حالة الموظف غير صالحة")
+	}
+	return s.repo.UpdateWorkStatus(ctx, id, ws)
 }
 
 func (s *employeeService) SetLocalizedName(ctx context.Context, id uuid.UUID, lang, name string) (string, error) {

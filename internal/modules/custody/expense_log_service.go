@@ -10,9 +10,15 @@ import (
 )
 
 func (s *custodyService) AddExpense(ctx context.Context, dayID uuid.UUID, branchID *uuid.UUID, req CreateCustodyExpenseRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
+	if err := validateCustodyAmount(req.Amount, false); err != nil {
+		return nil, err
+	}
 	day, err := s.repo.FindDayByID(ctx, dayID)
 	if err != nil {
 		return nil, errors.New("سجل العهدة غير موجود")
+	}
+	if err := enforceCustodyBranchMatch(branchID, day.BranchID); err != nil {
+		return nil, err
 	}
 
 	cleanImg := s.sanitizeImageURL(req.ImageURL)
@@ -74,6 +80,12 @@ func (s *custodyService) UpdateExpense(ctx context.Context, expenseID uuid.UUID,
 	if err != nil {
 		return nil, errors.New("سجل العهدة غير موجود")
 	}
+	if err := enforceCustodyBranchMatch(branchID, day.BranchID); err != nil {
+		return nil, err
+	}
+	if err := enforceCustodyBranchMatch(branchID, day.BranchID); err != nil {
+		return nil, err
+	}
 
 	oldAmount := expense.Amount
 	oldRecipient := expense.RecipientName
@@ -82,7 +94,10 @@ func (s *custodyService) UpdateExpense(ctx context.Context, expenseID uuid.UUID,
 	if req.Category != nil && *req.Category != "" {
 		expense.Category = *req.Category
 	}
-	if req.Amount != nil && *req.Amount >= 0 {
+	if req.Amount != nil {
+		if err := validateCustodyAmount(*req.Amount, false); err != nil {
+			return nil, err
+		}
 		expense.Amount = *req.Amount
 	}
 	if req.RecipientName != nil {
@@ -195,6 +210,9 @@ func (s *custodyService) DeleteExpense(ctx context.Context, expenseID uuid.UUID,
 	if err != nil {
 		return nil, errors.New("سجل العهدة غير موجود")
 	}
+	if err := enforceCustodyBranchMatch(branchID, day.BranchID); err != nil {
+		return nil, err
+	}
 
 	if err := s.repo.DeleteExpense(ctx, expenseID); err != nil {
 		return nil, err
@@ -234,10 +252,13 @@ func (s *custodyService) GetLogs(ctx context.Context, filter CustodyLogFilter) (
 	return s.repo.FindLogs(ctx, filter)
 }
 
-func (s *custodyService) DeleteLog(ctx context.Context, id uuid.UUID, adminID *uuid.UUID, adminName, adminUsername string) error {
+func (s *custodyService) DeleteLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID, adminID *uuid.UUID, adminName, adminUsername string) error {
 	logEntry, err := s.repo.FindLogByID(ctx, id)
 	if err != nil {
 		return errors.New("سجل التدقيق غير موجود")
+	}
+	if err := enforceCustodyBranchMatch(branchID, logEntry.BranchID); err != nil {
+		return err
 	}
 
 	day, err := s.repo.FindDayByID(ctx, logEntry.CustodyDayID)

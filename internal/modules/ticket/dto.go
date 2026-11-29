@@ -13,6 +13,7 @@ type CreateSupportTicketRequest struct {
 	Category    string     `json:"category" binding:"required"`
 	Priority    string     `json:"priority"`
 	Description string     `json:"description" binding:"required"`
+	Attachments string     `json:"attachments"`
 	BranchID    *uuid.UUID `json:"branch_id"`
 }
 
@@ -50,6 +51,7 @@ type SupportTicketResponse struct {
 	Priority     string     `json:"priority"`
 	Status       string     `json:"status"`
 	Description   string     `json:"description"`
+	Attachments   string     `json:"attachments,omitempty"`
 	Resolution    string     `json:"resolution"`
 	RepliedByName string     `json:"replied_by_name,omitempty"`
 	RepliedAt     *time.Time `json:"replied_at,omitempty"`

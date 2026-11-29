@@ -120,6 +120,7 @@ type Employee struct {
 	DeviceUUID               string         `gorm:"type:varchar(100)" json:"device_uuid"`
 	Language                 string         `gorm:"type:varchar(10);default:'ar'" json:"language"`
 	MustChangePassword       bool           `gorm:"default:false" json:"must_change_password"`
+	PasswordChangedAt        *time.Time     `gorm:"column:password_changed_at" json:"-"`
 	CreatedAt                time.Time      `json:"created_at"`
 	UpdatedAt                time.Time      `json:"updated_at"`
 	DeletedAt                gorm.DeletedAt `gorm:"index" json:"-"`

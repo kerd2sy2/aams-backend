@@ -107,14 +107,13 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/notifications/employee/vote/:id", m.NotificationHandler.SubmitVote)
 	rg.POST("/employees/me/push-token", m.NotificationHandler.SaveEmployeePushToken)
 
-	// Archive & Trash - Strictly SUPER_ADMIN and ADMIN
+	// Archive & Trash - Respects explicit archive.view / archive.restore / archive.delete / archive.manage permissions
 	archive := rg.Group("/archive")
-	archive.Use(middleware.RequireRoles("SUPER_ADMIN", "ADMIN"))
 	{
-		archive.GET("", m.ArchiveHandler.GetArchived)
-		archive.POST("/restore", m.ArchiveHandler.Restore)
-		archive.DELETE("/permanent", m.ArchiveHandler.PermanentDelete)
-		archive.POST("/restore-bulk", m.ArchiveHandler.BulkRestore)
-		archive.DELETE("/permanent-bulk", m.ArchiveHandler.BulkPermanentDelete)
+		archive.GET("", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "archive.view", "archive.manage"), m.ArchiveHandler.GetArchived)
+		archive.POST("/restore", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "archive.restore", "archive.manage"), m.ArchiveHandler.Restore)
+		archive.DELETE("/permanent", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "archive.delete", "archive.manage"), m.ArchiveHandler.PermanentDelete)
+		archive.POST("/restore-bulk", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "archive.restore", "archive.manage"), m.ArchiveHandler.BulkRestore)
+		archive.DELETE("/permanent-bulk", middleware.RequireRolesOrPermission([]string{"SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"}, "archive.delete", "archive.manage"), m.ArchiveHandler.BulkPermanentDelete)
 	}
 }

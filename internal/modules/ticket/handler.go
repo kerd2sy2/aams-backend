@@ -2,7 +2,10 @@ package ticket
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -61,6 +64,56 @@ func (h *SupportTicketHandler) Create(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, ticket)
+}
+
+func (h *SupportTicketHandler) UploadAttachment(c *gin.Context) {
+	file, err := c.FormFile("file")
+	if err != nil {
+		file, err = c.FormFile("image")
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "يرجى إرفاق صورة أو فيديو"})
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	mediaType := ""
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp", ".heic":
+		mediaType = "image"
+		if file.Size > 10*1024*1024 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "حجم الصورة يتجاوز 10 ميجابايت"})
+			return
+		}
+	case ".mp4", ".mov", ".m4v", ".webm", ".3gp":
+		mediaType = "video"
+		if file.Size > 35*1024*1024 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "حجم الفيديو يتجاوز 35 ميجابايت"})
+			return
+		}
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "نوع الملف غير مدعوم — يُسمح بالصور والفيديوهات فقط"})
+		return
+	}
+
+	targetDir := filepath.Join("uploads", "tickets")
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تهيئة مجلد المرفقات"})
+		return
+	}
+
+	filename := fmt.Sprintf("ticket_%s%s", uuid.New().String(), ext)
+	savePath := filepath.Join(targetDir, filename)
+	if err := c.SaveUploadedFile(file, savePath); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حفظ المرفق"})
+		return
+	}
+	_ = os.Chmod(savePath, 0644)
+
+	c.JSON(http.StatusOK, gin.H{
+		"url":  fmt.Sprintf("/uploads/tickets/%s", filename),
+		"type": mediaType,
+	})
 }
 
 func (h *SupportTicketHandler) Update(c *gin.Context) {

@@ -49,6 +49,10 @@ func (s *hrLegalService) toInvestigationResponse(inv *Investigation) *Investigat
 		RejectedByUsername: inv.RejectedByUsername,
 		ApprovedAt:         inv.ApprovedAt,
 		RejectedAt:         inv.RejectedAt,
+		DisbursementAt:     inv.DisbursementAt,
+		DisbursedBy:        inv.DisbursedBy,
+		DisbursedByName:    inv.DisbursedByName,
+		DisbursedAt:        inv.DisbursedAt,
 		CreatedAt:          inv.CreatedAt,
 		UpdatedAt:          inv.UpdatedAt,
 	}
@@ -222,7 +226,7 @@ func (s *hrLegalService) GetInvestigationByID(ctx context.Context, id uuid.UUID)
 	return s.toInvestigationResponse(inv), nil
 }
 
-func (s *hrLegalService) ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername string) (*InvestigationResponse, error) {
+func (s *hrLegalService) ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername, disbursementAt string) (*InvestigationResponse, error) {
 	inv, err := s.repo.FindInvestigationByID(ctx, id)
 	if err != nil {
 		return nil, ErrInvestigationNotFound
@@ -234,10 +238,16 @@ func (s *hrLegalService) ApproveInvestigation(ctx context.Context, id uuid.UUID,
 	inv.ApprovedByName = adminName
 	inv.ApprovedByUsername = adminUsername
 	inv.ApprovedAt = &now
+	inv.DisbursementAt = strings.TrimSpace(disbursementAt)
 
 	if err := s.repo.UpdateInvestigation(ctx, inv); err != nil {
 		return nil, err
 	}
+
+	if inv.Type == "advance" || inv.Type == "internet_advance" {
+		s.notifyAdvanceApproved(ctx, inv, disbursementAt)
+	}
+
 	return s.toInvestigationResponse(inv), nil
 }
 
