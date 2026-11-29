@@ -214,6 +214,31 @@ func (h *VehicleHandler) GetAll(c *gin.Context) {
 	})
 }
 
+// SearchByPlate searches vehicles across all branches by 3+ plate digits for supervisor bike selection.
+func (h *VehicleHandler) SearchByPlate(c *gin.Context) {
+	raw := strings.TrimSpace(c.Query("q"))
+	var digits strings.Builder
+	for _, r := range raw {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+		} else if r >= '٠' && r <= '٩' {
+			digits.WriteRune('0' + (r - '٠'))
+		}
+	}
+	d := digits.String()
+	if len(d) < 3 {
+		c.JSON(http.StatusOK, gin.H{"data": []VehicleResponse{}})
+		return
+	}
+
+	vehicles, err := h.vehicleService.SearchByPlateDigits(c.Request.Context(), d)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل البحث عن الدباب"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": vehicles})
+}
+
 func (h *VehicleHandler) CheckKM(c *gin.Context) {
 	plate := strings.TrimSpace(c.Query("plate"))
 	if plate == "" {

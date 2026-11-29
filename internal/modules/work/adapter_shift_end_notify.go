@@ -261,3 +261,59 @@ func (a *gormEmployeeAdapter) SendShiftEndedNotificationToSupervisor(ctx context
 
 	return nil
 }
+
+func (a *gormEmployeeAdapter) SendShiftStartedBySupervisorToEmployee(ctx context.Context, empID uuid.UUID, sessionID uuid.UUID, supervisorName, motorcycleNumber string) error {
+	cleanSup := strings.TrimSpace(supervisorName)
+	cleanBike := strings.TrimSpace(motorcycleNumber)
+	sid := sessionID.String()
+
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("🚨 [WORK MODULE] Recovered panic in SendShiftStartedBySupervisorToEmployee: %v", rec)
+			}
+		}()
+
+		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		var emp struct {
+			PushToken string     `gorm:"column:push_token"`
+			BranchID  *uuid.UUID `gorm:"column:branch_id"`
+		}
+		if err := a.db.WithContext(bgCtx).Table("employees").Select("push_token, branch_id").Where("id = ? AND deleted_at IS NULL", empID).First(&emp).Error; err != nil {
+			return
+		}
+
+		title := "تم بدء الشفت"
+		body := "تم بدء الشفت بواسطة المشرف"
+		if cleanSup != "" && cleanBike != "" {
+			body = fmt.Sprintf("تم بدء الشفت بواسطة المشرف %s (الدباب: %s)", cleanSup, cleanBike)
+		} else if cleanSup != "" {
+			body = fmt.Sprintf("تم بدء الشفت بواسطة المشرف %s", cleanSup)
+		} else if cleanBike != "" {
+			body = fmt.Sprintf("تم بدء الشفت بواسطة المشرف (الدباب: %s)", cleanBike)
+		}
+
+		notifRecord := map[string]interface{}{
+			"id":          uuid.New(),
+			"employee_id": empID,
+			"branch_id":   emp.BranchID,
+			"title":       title,
+			"message":     body,
+			"type":        "SHIFT_STARTED_BY_SUPERVISOR",
+			"status":      "unread",
+			"created_at":  time.Now(),
+		}
+		_ = a.db.WithContext(bgCtx).Table("notifications").Create(&notifRecord).Error
+
+		if strings.TrimSpace(emp.PushToken) != "" {
+			legacyService.SendFCMBroadcast([]string{strings.TrimSpace(emp.PushToken)}, title, body, map[string]string{
+				"type":       "SHIFT_STARTED_BY_SUPERVISOR",
+				"session_id": sid,
+				"bikeNumber": cleanBike,
+			})
+		}
+	}()
+	return nil
+}

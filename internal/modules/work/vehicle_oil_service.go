@@ -35,6 +35,7 @@ func (s *workService) GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.
 				resp.MotorcycleNumber = vInfo.PlateNumber
 			}
 			resp.VehicleLastKM = vInfo.CurrentKM
+			resp.VehicleBrand = vInfo.Brand
 			resp.LastKM = vInfo.CurrentKM
 			resp.LastEndKM = vInfo.CurrentKM
 			resp.RegistrationImage = vInfo.RegistrationImage

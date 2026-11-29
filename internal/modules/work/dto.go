@@ -118,6 +118,7 @@ type OilChangeCheckResponse struct {
 
 type LastKMResponse struct {
 	LastKM            float64 `json:"last_km"`
+	VehicleBrand      string  `json:"vehicle_brand,omitempty"`
 	LastEndKM         float64 `json:"last_end_km"`
 	LastStartKM       float64 `json:"last_start_km"`
 	VehicleLastKM     float64 `json:"vehicle_last_km"`

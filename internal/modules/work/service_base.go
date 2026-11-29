@@ -2,7 +2,7 @@ package work
 
 import (
 	"context"
-
+	"math"
 	"strings"
 	"time"
 
@@ -30,6 +30,7 @@ type ExternalEmployeeProvider interface {
 	UpdateEmployeeOnEndWork(ctx context.Context, id uuid.UUID, addedDistance float64, totalOrders int) error
 	SendShiftApprovalNotification(ctx context.Context, empID uuid.UUID, sessionID uuid.UUID, ordersCount int, fuelCost float64, supervisorName string) error
 	SendShiftStartedNotificationToSupervisor(ctx context.Context, empID uuid.UUID, session *WorkSession, previousMotorcycle string) error
+	SendShiftStartedBySupervisorToEmployee(ctx context.Context, empID uuid.UUID, sessionID uuid.UUID, supervisorName, motorcycleNumber string) error
 	SendShiftEndedNotificationToSupervisor(ctx context.Context, empID uuid.UUID, session *WorkSession) error
 }
 
@@ -37,6 +38,7 @@ type VehicleData struct {
 	ID                uuid.UUID
 	PlateNumber       string
 	VehicleType       string
+	Brand             string
 	CurrentKM         float64
 	LastOilChangeKM   float64
 	LastOilChangeDate *time.Time
@@ -50,6 +52,7 @@ type ExternalVehicleProvider interface {
 	GetVehicleLastKM(ctx context.Context, plateNumber string) (float64, error)
 	GetVehicleInfo(ctx context.Context, plateNumber string) (*VehicleData, error)
 	UpdateVehicleKM(ctx context.Context, plateNumber string, km float64) error
+	SyncVehicleKMOnStart(ctx context.Context, plateNumber string, km float64) error
 	HasActiveMaintenance(ctx context.Context, motorcycleNumber string) (bool, error)
 	EnsureVehicleExists(ctx context.Context, plateNumber string, vehicleType string, branchID *uuid.UUID, startKM float64) (*VehicleData, error)
 	GetOilHistoryRaw(ctx context.Context, plateNumber string) ([]rawOilTxRow, []rawShiftRow, error)
@@ -104,4 +107,25 @@ func oilChangeInterval(vehicleType string) float64 {
 		return 10000
 	}
 	return 1000 // motorcycle default
+}
+
+// isBoxerBrand returns true for Bajaj Boxer motorcycles whose 6th odometer digit is tenths-of-km.
+func isBoxerBrand(brand string) bool {
+	b := strings.ToLower(strings.TrimSpace(brand))
+	if b == "" {
+		return false
+	}
+	return strings.Contains(b, "boxer") ||
+		strings.Contains(b, "bajaj") ||
+		strings.Contains(b, "بوكسر") ||
+		strings.Contains(b, "بوكسير") ||
+		strings.Contains(b, "باجاج")
+}
+
+// normalizeOdometerByBrand drops the 6th digit (tenths) on Boxer motorcycles when 6 digits are entered; Honda keeps all 6 digits.
+func normalizeOdometerByBrand(km float64, brand string) float64 {
+	if km >= 100000 && km < 1000000 && isBoxerBrand(brand) {
+		return math.Floor(km / 10)
+	}
+	return km
 }

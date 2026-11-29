@@ -35,6 +35,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 		vehicles.GET("", m.Handler.GetAll)
 		vehicles.POST("", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.Create)
 		vehicles.GET("/check-km", m.Handler.CheckKM)
+		vehicles.GET("/search-plates", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.SearchByPlate)
 		vehicles.GET("/:id", m.Handler.GetByID)
 		vehicles.PUT("/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.Update)
 		vehicles.DELETE("/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN"), m.Handler.Delete)

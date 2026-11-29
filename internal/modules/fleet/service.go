@@ -17,6 +17,7 @@ type VehicleService interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*VehicleResponse, error)
 	GetByPlateNumber(ctx context.Context, plateNumber string) (*Vehicle, error)
 	GetAll(ctx context.Context, filter VehicleFilter) ([]VehicleResponse, int64, error)
+	SearchByPlateDigits(ctx context.Context, digits string) ([]VehicleResponse, error)
 	GetLatestKM(ctx context.Context, plateNumber string) (float64, error)
 	RecordOilChange(ctx context.Context, id uuid.UUID, adminName string) error
 
@@ -177,6 +178,7 @@ func (s *vehicleService) Update(ctx context.Context, id uuid.UUID, req UpdateVeh
 	if req.KeyNumber != nil {
 		vehicle.KeyNumber = *req.KeyNumber
 	}
+	prevCurrentKM := vehicle.CurrentKM
 	if req.CurrentKM != nil {
 		vehicle.CurrentKM = *req.CurrentKM
 	}
@@ -190,7 +192,11 @@ func (s *vehicleService) Update(ctx context.Context, id uuid.UUID, req UpdateVeh
 		vehicle.IsOdometerBroken = *req.IsOdometerBroken
 	}
 	if !vehicle.IsOdometerBroken && vehicle.LastOilChangeKM > 0 && vehicle.CurrentKM < vehicle.LastOilChangeKM {
-		return nil, fmt.Errorf("لا يمكن أن تكون قراءة العداد الحالي (%.0f كم) أقل من قراءة آخر تغيير زيت (%.0f كم) — تأكد من الرقم المدخل", vehicle.CurrentKM, vehicle.LastOilChangeKM)
+		if req.LastOilChangeKM != nil && (req.CurrentKM == nil || *req.CurrentKM == prevCurrentKM) {
+			vehicle.CurrentKM = vehicle.LastOilChangeKM
+		} else {
+			return nil, fmt.Errorf("لا يمكن أن تكون قراءة العداد الحالي (%.0f كم) أقل من قراءة آخر تغيير زيت (%.0f كم) — تأكد من الرقم المدخل", vehicle.CurrentKM, vehicle.LastOilChangeKM)
+		}
 	}
 	if req.RegistrationImage != nil {
 		regImage := strings.TrimSpace(*req.RegistrationImage)
@@ -299,6 +305,23 @@ func (s *vehicleService) GetAll(ctx context.Context, filter VehicleFilter) ([]Ve
 	}
 
 	return responses, total, nil
+}
+
+func (s *vehicleService) SearchByPlateDigits(ctx context.Context, digits string) ([]VehicleResponse, error) {
+	vehicles, err := s.vehicleRepo.SearchByPlateDigits(ctx, digits, 30)
+	if err != nil {
+		return nil, err
+	}
+	responses := make([]VehicleResponse, len(vehicles))
+	for i, v := range vehicles {
+		needsOil, remaining := calculateVehicleOilStatus(&v)
+		responses[i] = VehicleResponse{
+			Vehicle:        v,
+			NeedsOilChange: needsOil,
+			RemainingOilKM: remaining,
+		}
+	}
+	return responses, nil
 }
 
 func (s *vehicleService) GetLatestKM(ctx context.Context, plateNumber string) (float64, error) {

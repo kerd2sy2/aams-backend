@@ -20,6 +20,7 @@ type VehicleRepository interface {
 	FindByPlateNumberUnscoped(ctx context.Context, plateNumber string) (*Vehicle, error)
 	RestoreVehicle(ctx context.Context, vehicle *Vehicle) error
 	FindAll(ctx context.Context, filter VehicleFilter) ([]Vehicle, int64, error)
+	SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error)
 	CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error)
 	UpdateOdometer(ctx context.Context, plateNumber string, newKM float64, distance float64) error
 	RecordOilChange(ctx context.Context, id uuid.UUID, currentKM float64) error
@@ -203,6 +204,22 @@ func (r *gormVehicleRepository) FindAll(ctx context.Context, filter VehicleFilte
 	}
 
 	return vehicles, total, nil
+}
+
+func (r *gormVehicleRepository) SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 30
+	}
+	var vehicles []Vehicle
+	like := r.likeOp()
+	pattern := "%" + digits + "%"
+	err := r.db.WithContext(ctx).
+		Model(&Vehicle{}).
+		Where(fmt.Sprintf("plate_number %s ?", like), pattern).
+		Order("plate_number ASC").
+		Limit(limit).
+		Find(&vehicles).Error
+	return vehicles, err
 }
 
 func (r *gormVehicleRepository) CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error) {

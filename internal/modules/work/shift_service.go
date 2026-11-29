@@ -45,9 +45,12 @@ func (s *workService) StartWork(ctx context.Context, req StartWorkRequest) (*Wor
 		vehicleType = req.VehicleType
 	}
 
-	// 1. Vehicle-based Oil Check: Calculate oil based on motorcycle rather than employee
+	// 1. Vehicle-based Oil Check: Normalize Boxer 6-digit odometer first, then sync vehicle KM
 	var vehicleInfo *VehicleData
 	if motorcycleNumber != "" && s.vehicleProvider != nil {
+		if existingInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, motorcycleNumber); errInfo == nil && existingInfo != nil {
+			req.StartKM = normalizeOdometerByBrand(req.StartKM, existingInfo.Brand)
+		}
 		vehicleInfo, _ = s.vehicleProvider.EnsureVehicleExists(ctx, motorcycleNumber, vehicleType, emp.BranchID, req.StartKM)
 	}
 
@@ -190,6 +193,12 @@ func (s *workService) EndWork(ctx context.Context, req EndWorkRequest, reviewerI
 		return nil, errors.New("لا يوجد شفت نشط لهذا الموظف")
 	}
 
+	if session.MotorcycleNumber != "" && s.vehicleProvider != nil {
+		if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, session.MotorcycleNumber); errInfo == nil && vInfo != nil {
+			req.EndKM = normalizeOdometerByBrand(req.EndKM, vInfo.Brand)
+		}
+	}
+
 	if req.EndKM > 0 && req.EndKM < session.StartKM {
 		return nil, errors.New("عداد النهاية لا يمكن أن يكون أقل من عداد البداية")
 	}
@@ -326,6 +335,12 @@ func (s *workService) SupervisorStartShift(
 		}
 	}
 
+	if req.MotorcycleNumber != "" && s.vehicleProvider != nil {
+		if existingInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, req.MotorcycleNumber); errInfo == nil && existingInfo != nil {
+			req.StartKM = normalizeOdometerByBrand(req.StartKM, existingInfo.Brand)
+		}
+	}
+
 	session := &WorkSession{
 		ID:                   uuid.New(),
 		EmployeeID:           targetEmpID,
@@ -366,6 +381,10 @@ func (s *workService) SupervisorStartShift(
 
 	if err != nil {
 		return nil, err
+	}
+
+	if strings.TrimSpace(req.EmployeeID) != "" && s.empProvider != nil {
+		_ = s.empProvider.SendShiftStartedBySupervisorToEmployee(ctx, *targetEmpID, session.ID, supervisorName, req.MotorcycleNumber)
 	}
 
 	return session, nil
@@ -414,6 +433,12 @@ func (s *workService) SupervisorEndShift(
 		session, err := txRepo.FindActiveSessionByEmployeeIDForUpdate(ctx, *targetEmpID)
 		if err != nil || session == nil {
 			return ErrNoActiveSession
+		}
+
+		if session.MotorcycleNumber != "" && s.vehicleProvider != nil {
+			if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, session.MotorcycleNumber); errInfo == nil && vInfo != nil {
+				req.EndKM = normalizeOdometerByBrand(req.EndKM, vInfo.Brand)
+			}
 		}
 
 		if req.EndKM > 0 && req.EndKM < session.StartKM {

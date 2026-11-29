@@ -46,6 +46,7 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 		ID                uuid.UUID  `gorm:"column:id"`
 		PlateNumber       string     `gorm:"column:plate_number"`
 		VehicleType       string     `gorm:"column:vehicle_type"`
+		Brand             string     `gorm:"column:brand"`
 		CurrentKM         float64    `gorm:"column:current_km"`
 		LastOilChangeKM   float64    `gorm:"column:last_oil_change_km"`
 		LastOilChangeDate *time.Time `gorm:"column:last_oil_change_date"`
@@ -75,6 +76,7 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 		ID:                row.ID,
 		PlateNumber:       row.PlateNumber,
 		VehicleType:       row.VehicleType,
+		Brand:             row.Brand,
 		CurrentKM:         row.CurrentKM,
 		LastOilChangeKM:   row.LastOilChangeKM,
 		LastOilChangeDate: row.LastOilChangeDate,
@@ -93,10 +95,12 @@ func (v *gormVehicleAdapter) EnsureVehicleExists(ctx context.Context, plateNumbe
 
 	existing, err := v.GetVehicleInfo(ctx, clean)
 	if err == nil && existing != nil {
-		if startKM > 0 && existing.CurrentKM == 0 {
-			_ = v.UpdateVehicleKM(ctx, clean, startKM)
+		if startKM > 0 && startKM > existing.CurrentKM {
+			_ = v.SyncVehicleKMOnStart(ctx, clean, startKM)
+			existing.CurrentKM = startKM
+		} else {
+			_ = v.db.WithContext(ctx).Table("vehicles").Where("id = ?", existing.ID).Update("status", "IN_USE").Error
 		}
-		_ = v.db.WithContext(ctx).Table("vehicles").Where("id = ?", existing.ID).Update("status", "IN_USE").Error
 		existing.Status = "IN_USE"
 		return existing, nil
 	}
@@ -171,6 +175,34 @@ func (v *gormVehicleAdapter) UpdateVehicleKM(ctx context.Context, plateNumber st
 			Updates(updates).Error
 	}
 	return nil
+}
+
+// SyncVehicleKMOnStart updates vehicle.current_km when a shift starts with a higher odometer reading, keeping status IN_USE.
+func (v *gormVehicleAdapter) SyncVehicleKMOnStart(ctx context.Context, plateNumber string, km float64) error {
+	clean := strings.TrimSpace(plateNumber)
+	if clean == "" || km <= 0 {
+		return nil
+	}
+	info, err := v.GetVehicleInfo(ctx, clean)
+	if err != nil || info == nil {
+		return nil
+	}
+	updates := map[string]interface{}{
+		"status": "IN_USE",
+	}
+	if km > info.CurrentKM {
+		delta := km - info.CurrentKM
+		updates["current_km"] = km
+		if info.CurrentKM > 0 && delta > 0 {
+			updates["total_distance"] = gorm.Expr("COALESCE(total_distance, 0) + ?", delta)
+		}
+	}
+	if info.LastOilChangeKM <= 0 && info.CurrentKM <= 0 {
+		updates["last_oil_change_km"] = km
+	}
+	return v.db.WithContext(ctx).Table("vehicles").
+		Where("id = ?", info.ID).
+		Updates(updates).Error
 }
 
 func (v *gormVehicleAdapter) HasActiveMaintenance(ctx context.Context, motorcycleNumber string) (bool, error) {
