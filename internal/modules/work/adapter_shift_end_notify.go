@@ -67,12 +67,55 @@ func (a *gormEmployeeAdapter) loadNotifyEmpContext(ctx context.Context, empID uu
 	}, nil
 }
 
-func (a *gormEmployeeAdapter) loadMutedSupervisorIDs(ctx context.Context, notifType string) map[string]bool {
-	muted := make(map[string]bool)
+type mutedSupervisorFilter struct {
+	ids    map[string]bool
+	tokens map[string]bool
+	phones map[string]bool
+}
+
+func normalizePhoneForMute(phone string) string {
+	var b strings.Builder
+	for _, r := range phone {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	digits := b.String()
+	if len(digits) < 8 {
+		return ""
+	}
+	if len(digits) > 9 {
+		return digits[len(digits)-9:]
+	}
+	return digits
+}
+
+func (f *mutedSupervisorFilter) isMuted(id uuid.UUID, pushToken, phone string) bool {
+	if f == nil {
+		return false
+	}
+	if f.ids[id.String()] {
+		return true
+	}
+	if tok := strings.TrimSpace(pushToken); tok != "" && f.tokens[tok] {
+		return true
+	}
+	if np := normalizePhoneForMute(phone); np != "" && f.phones[np] {
+		return true
+	}
+	return false
+}
+
+func (a *gormEmployeeAdapter) loadMutedSupervisors(ctx context.Context, notifType string) *mutedSupervisorFilter {
+	filter := &mutedSupervisorFilter{
+		ids:    make(map[string]bool),
+		tokens: make(map[string]bool),
+		phones: make(map[string]bool),
+	}
 	isStart := notifType == "SHIFT_STARTED"
 	isEnd := notifType == "SHIFT_COMPLETED_PENDING_REVIEW"
 	if !isStart && !isEnd {
-		return muted
+		return filter
 	}
 	var rows []struct {
 		Key   string `gorm:"column:key"`
@@ -82,8 +125,9 @@ func (a *gormEmployeeAdapter) loadMutedSupervisorIDs(ctx context.Context, notifT
 		Select("key, value").
 		Where("key LIKE 'notif_pref:%' AND deleted_at IS NULL").
 		Find(&rows).Error; err != nil {
-		return muted
+		return filter
 	}
+	var mutedUUIDs []uuid.UUID
 	for _, r := range rows {
 		idStr := strings.TrimPrefix(r.Key, "notif_pref:")
 		if idStr == "" {
@@ -95,11 +139,63 @@ func (a *gormEmployeeAdapter) loadMutedSupervisorIDs(ctx context.Context, notifT
 		}
 		if json.Unmarshal([]byte(r.Value), &pref) == nil {
 			if (isStart && pref.MuteShiftStart) || (isEnd && pref.MuteShiftEnd) {
-				muted[idStr] = true
+				filter.ids[idStr] = true
+				if parsed, err := uuid.Parse(idStr); err == nil && parsed != uuid.Nil {
+					mutedUUIDs = append(mutedUUIDs, parsed)
+				}
 			}
 		}
 	}
-	return muted
+	if len(mutedUUIDs) == 0 {
+		return filter
+	}
+
+	// Cross-link muted IDs across both admins and employees tables (by id, employee_id, push_token, and phone)
+	// so a user with both an admin account and an employee supervisor record never leaks notifications.
+	var mutedAdmins []struct {
+		ID         uuid.UUID  `gorm:"column:id"`
+		EmployeeID *uuid.UUID `gorm:"column:employee_id"`
+		PushToken  string     `gorm:"column:push_token"`
+		Phone      string     `gorm:"column:phone"`
+	}
+	_ = a.db.WithContext(ctx).Table("admins").
+		Select("id, employee_id, push_token, phone").
+		Where("(id IN ? OR employee_id IN ?) AND deleted_at IS NULL", mutedUUIDs, mutedUUIDs).
+		Find(&mutedAdmins).Error
+	for _, adm := range mutedAdmins {
+		filter.ids[adm.ID.String()] = true
+		if adm.EmployeeID != nil && *adm.EmployeeID != uuid.Nil {
+			filter.ids[adm.EmployeeID.String()] = true
+			mutedUUIDs = append(mutedUUIDs, *adm.EmployeeID)
+		}
+		if tok := strings.TrimSpace(adm.PushToken); tok != "" {
+			filter.tokens[tok] = true
+		}
+		if np := normalizePhoneForMute(adm.Phone); np != "" {
+			filter.phones[np] = true
+		}
+	}
+
+	var mutedEmps []struct {
+		ID        uuid.UUID `gorm:"column:id"`
+		PushToken string    `gorm:"column:push_token"`
+		Phone     string    `gorm:"column:phone"`
+	}
+	_ = a.db.WithContext(ctx).Table("employees").
+		Select("id, push_token, phone").
+		Where("id IN ? AND deleted_at IS NULL", mutedUUIDs).
+		Find(&mutedEmps).Error
+	for _, emp := range mutedEmps {
+		filter.ids[emp.ID.String()] = true
+		if tok := strings.TrimSpace(emp.PushToken); tok != "" {
+			filter.tokens[tok] = true
+		}
+		if np := normalizePhoneForMute(emp.Phone); np != "" {
+			filter.phones[np] = true
+		}
+	}
+
+	return filter
 }
 
 func (a *gormEmployeeAdapter) notifyBranchSupervisors(
@@ -117,9 +213,11 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 		ID        uuid.UUID  `gorm:"column:id"`
 		BranchID  *uuid.UUID `gorm:"column:branch_id"`
 		PushToken string     `gorm:"column:push_token"`
+		Phone     string     `gorm:"column:phone"`
 	}
 	var empSupervisors []supervisorRec
 	empQuery := a.db.WithContext(ctx).Table("employees").
+		Select("id, branch_id, push_token, phone").
 		Where("(LOWER(job_role) = 'supervisor' OR LOWER(role_name) = 'supervisor') AND deleted_at IS NULL")
 	if branchID != nil {
 		empQuery = empQuery.Where("branch_id = ?", *branchID)
@@ -129,9 +227,9 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 	_ = empQuery.Find(&empSupervisors).Error
 
 	now := time.Now()
-	mutedIDs := a.loadMutedSupervisorIDs(ctx, notifType)
+	muted := a.loadMutedSupervisors(ctx, notifType)
 	for _, s := range empSupervisors {
-		if mutedIDs[s.ID.String()] {
+		if muted.isMuted(s.ID, s.PushToken, s.Phone) {
 			continue
 		}
 		tok := strings.TrimSpace(s.PushToken)
@@ -156,10 +254,12 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 		ID        uuid.UUID  `gorm:"column:id"`
 		BranchID  *uuid.UUID `gorm:"column:branch_id"`
 		PushToken string     `gorm:"column:push_token"`
+		Phone     string     `gorm:"column:phone"`
 		Role      string     `gorm:"column:role"`
 	}
 	var adminSupervisors []adminRec
 	adminQuery := a.db.WithContext(ctx).Table("admins").
+		Select("id, branch_id, push_token, phone, role").
 		Where("(LOWER(role) = 'supervisor') AND deleted_at IS NULL")
 	if branchID != nil {
 		adminQuery = adminQuery.Where("branch_id = ?", *branchID)
@@ -169,7 +269,7 @@ func (a *gormEmployeeAdapter) notifyBranchSupervisors(
 	_ = adminQuery.Find(&adminSupervisors).Error
 
 	for _, adm := range adminSupervisors {
-		if mutedIDs[adm.ID.String()] {
+		if muted.isMuted(adm.ID, adm.PushToken, adm.Phone) {
 			continue
 		}
 		tok := strings.TrimSpace(adm.PushToken)
