@@ -95,8 +95,22 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_phone ON admins (phone) WHERE deleted_at IS NULL")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_username_lower ON admins (LOWER(username)) WHERE deleted_at IS NULL")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_days_branch_date ON custody_days (branch_id, date DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_id ON custody_expenses (custody_day_id)")
+		rawDB.Exec("DROP INDEX IF EXISTS idx_custody_expenses_day_id")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_order_live ON custody_expenses (custody_day_id, sort_order, created_at) WHERE deleted_at IS NULL")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_logs_branch_date ON custody_logs (branch_id, date)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_admin_status_created ON notifications (admin_id, status, created_at DESC)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_emp_status_created ON notifications (employee_id, status, created_at DESC)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_branch_created ON notifications (branch_id, created_at DESC)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_emp_created_live ON work_sessions (employee_id, created_at DESC) WHERE deleted_at IS NULL")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_audit_logs_branch_created ON audit_logs (branch_id, created_at DESC)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_branch_role_live ON employees (branch_id, LOWER(job_role)) WHERE deleted_at IS NULL")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_target_alerts_date_ident ON target_alerts (alert_date DESC, identifier_id)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_investigations_emp_status_live ON investigations (employee_id, status, created_at DESC) WHERE deleted_at IS NULL")
+		// Enable trigram GIN indexes for fast O(log n) ILIKE '%...%' plate & employee name searches
+		if _, trgmErr := rawDB.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm"); trgmErr == nil {
+			rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_vehicles_plate_gin_trgm ON vehicles USING gin (plate_number gin_trgm_ops)")
+			rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_name_gin_trgm ON employees USING gin (name gin_trgm_ops)")
+		}
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_expires_at ON operation_videos (expires_at) WHERE is_deleted = false")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_employee_name ON operation_videos (employee_name)")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_order_number ON operation_videos (order_number)")
