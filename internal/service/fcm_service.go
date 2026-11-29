@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,7 +35,23 @@ type fcmServiceAccount struct {
 }
 
 type fcmSenderClient struct {
-	sa fcmServiceAccount
+	sa           fcmServiceAccount
+	rsaKey       *rsa.PrivateKey
+	httpClient   *http.Client
+	tokenMu      sync.RWMutex
+	cachedToken  string
+	tokenExpires time.Time
+}
+
+// Shared pooled HTTP/2 client for Expo Push API
+var sharedExpoHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+		ForceAttemptHTTP2:   true,
+	},
 }
 
 // Global FCM client instance
@@ -69,8 +86,25 @@ func InitFCM(serviceAccountPath string) {
 		if sa.ProjectID == "" || sa.PrivateKey == "" {
 			continue
 		}
-		globalFCMClient = &fcmSenderClient{sa: sa}
-		fmt.Printf("[FCM] Initialized with project: %s\n", sa.ProjectID)
+		rsaKey, keyErr := parseRSAKey(sa.PrivateKey)
+		if keyErr != nil {
+			fmt.Printf("[FCM] Failed to parse RSA key: %v\n", keyErr)
+			continue
+		}
+		globalFCMClient = &fcmSenderClient{
+			sa:     sa,
+			rsaKey: rsaKey,
+			httpClient: &http.Client{
+				Timeout: 10 * time.Second,
+				Transport: &http.Transport{
+					MaxIdleConns:        100,
+					MaxIdleConnsPerHost: 32,
+					IdleConnTimeout:     90 * time.Second,
+					ForceAttemptHTTP2:   true,
+				},
+			},
+		}
+		fmt.Printf("[FCM] Initialized with project: %s (HTTP/2 pooled + worker pool)\n", sa.ProjectID)
 		return
 	}
 	fmt.Println("[FCM] Service account not found — falling back to Expo Push API")
@@ -192,32 +226,48 @@ func sendExpoPushNotifications(tokens []string, title, body, imgURL string, extr
 		}
 	}
 
-	payloadBytes, err := json.Marshal(messages)
-	if err != nil {
-		return
-	}
-
+	const expoBatchSize = 100
 	go func() {
-		client := &http.Client{Timeout: 10 * time.Second}
-		req, err := http.NewRequest("POST", "https://exp.host/--/api/v2/push/send", bytes.NewBuffer(payloadBytes))
-		if err != nil {
-			log.Printf("[ExpoPush] Error creating request: %v", err)
-			return
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 8) // Bounded concurrency for Expo batches
+		for start := 0; start < len(messages); start += expoBatchSize {
+			end := start + expoBatchSize
+			if end > len(messages) {
+				end = len(messages)
+			}
+			chunk := messages[start:end]
+			payloadBytes, err := json.Marshal(chunk)
+			if err != nil {
+				continue
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(bodyBytes []byte, count int) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				req, err := http.NewRequest("POST", "https://exp.host/--/api/v2/push/send", bytes.NewBuffer(bodyBytes))
+				if err != nil {
+					log.Printf("[ExpoPush] Error creating request: %v", err)
+					return
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json")
+				resp, err := sharedExpoHTTPClient.Do(req)
+				if err != nil {
+					log.Printf("[ExpoPush] Error sending push to Expo: %v", err)
+					return
+				}
+				defer resp.Body.Close()
+				respBody, _ := io.ReadAll(resp.Body)
+				log.Printf("[ExpoPush] Sent %d notifications | Status: %d | Response: %s", count, resp.StatusCode, string(respBody))
+			}(payloadBytes, len(chunk))
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Printf("[ExpoPush] Error sending push to Expo: %v", err)
-			return
-		}
-		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(resp.Body)
-		log.Printf("[ExpoPush] Sent %d notifications | Status: %d | Response: %s", len(tokens), resp.StatusCode, string(respBody))
+		wg.Wait()
 	}()
 }
 
-// sendBatch sends FCM notifications to a batch of native FCM tokens
+// sendBatch fans out FCM notifications across a bounded parallel worker pool (Queue + Workers)
+// using a pooled HTTP/2 client and cached OAuth2 access token.
 func (f *fcmSenderClient) sendBatch(tokens []string, title, body string, extraData map[string]string) {
 	accessToken, err := f.getOAuthToken()
 	if err != nil {
@@ -225,11 +275,31 @@ func (f *fcmSenderClient) sendBatch(tokens []string, title, body string, extraDa
 		return
 	}
 
-	for _, token := range tokens {
-		if err := f.sendOne(accessToken, token, title, body, extraData); err != nil {
-			fmt.Printf("[FCM] Send error for token %s...: %v\n", token[:min(10, len(token))], err)
-		}
+	const maxWorkers = 16
+	workerCount := len(tokens)
+	if workerCount > maxWorkers {
+		workerCount = maxWorkers
 	}
+
+	jobs := make(chan string, len(tokens))
+	for _, t := range tokens {
+		jobs <- t
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for token := range jobs {
+				if err := f.sendOne(accessToken, token, title, body, extraData); err != nil {
+					fmt.Printf("[FCM] Send error for token %s...: %v\n", token[:min(10, len(token))], err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (f *fcmSenderClient) sendOne(accessToken, token, title, body string, extraData map[string]string) error {
@@ -295,8 +365,7 @@ func (f *fcmSenderClient) sendOne(accessToken, token, title, body string, extraD
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := f.httpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -307,11 +376,27 @@ func (f *fcmSenderClient) sendOne(accessToken, token, title, body string, extraD
 		json.NewDecoder(resp.Body).Decode(&errBody)
 		return fmt.Errorf("HTTP %d: %v", resp.StatusCode, errBody)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
 
-// getOAuthToken generates a short-lived Google OAuth2 access token using a service account JWT
+// getOAuthToken returns a cached Google OAuth2 access token (refreshed every 50 min)
+// using a service account JWT signed with the pre-parsed RSA key.
 func (f *fcmSenderClient) getOAuthToken() (string, error) {
+	f.tokenMu.RLock()
+	if f.cachedToken != "" && time.Now().Before(f.tokenExpires) {
+		tok := f.cachedToken
+		f.tokenMu.RUnlock()
+		return tok, nil
+	}
+	f.tokenMu.RUnlock()
+
+	f.tokenMu.Lock()
+	defer f.tokenMu.Unlock()
+	if f.cachedToken != "" && time.Now().Before(f.tokenExpires) {
+		return f.cachedToken, nil
+	}
+
 	now := time.Now()
 	tokenURI := f.sa.TokenURI
 	if tokenURI == "" {
@@ -332,10 +417,14 @@ func (f *fcmSenderClient) getOAuthToken() (string, error) {
 	claims := base64.RawURLEncoding.EncodeToString(claimsJSON)
 	signingInput := header + "." + claims
 
-	// Parse RSA private key
-	rsaKey, err := parseRSAKey(f.sa.PrivateKey)
-	if err != nil {
-		return "", fmt.Errorf("parse RSA key: %w", err)
+	rsaKey := f.rsaKey
+	if rsaKey == nil {
+		var err error
+		rsaKey, err = parseRSAKey(f.sa.PrivateKey)
+		if err != nil {
+			return "", fmt.Errorf("parse RSA key: %w", err)
+		}
+		f.rsaKey = rsaKey
 	}
 
 	// Sign with RS256
@@ -347,8 +436,8 @@ func (f *fcmSenderClient) getOAuthToken() (string, error) {
 	sig := base64.RawURLEncoding.EncodeToString(sigBytes)
 	jwtToken := signingInput + "." + sig
 
-	// Exchange JWT for access token
-	resp, err := http.PostForm(tokenURI, url.Values{
+	// Exchange JWT for access token using pooled HTTP client
+	resp, err := f.httpClient.PostForm(tokenURI, url.Values{
 		"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"},
 		"assertion":  {jwtToken},
 	})
@@ -368,6 +457,8 @@ func (f *fcmSenderClient) getOAuthToken() (string, error) {
 	if result.Error != "" {
 		return "", fmt.Errorf("%s: %s", result.Error, result.ErrorDesc)
 	}
+	f.cachedToken = result.AccessToken
+	f.tokenExpires = now.Add(50 * time.Minute)
 	return result.AccessToken, nil
 }
 
