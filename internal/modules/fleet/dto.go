@@ -50,9 +50,11 @@ type VehicleFilter struct {
 }
 
 type VehicleResponse struct {
-	Vehicle        Vehicle `json:"vehicle"`
-	NeedsOilChange bool    `json:"needs_oil_change"`
-	RemainingOilKM float64 `json:"remaining_oil_km"`
+	Vehicle             Vehicle `json:"vehicle"`
+	NeedsOilChange      bool    `json:"needs_oil_change"`
+	RemainingOilKM      float64 `json:"remaining_oil_km"`
+	AssignedDriverName  string  `json:"assigned_driver_name,omitempty"`
+	AssignedDriverPhone string  `json:"assigned_driver_phone,omitempty"`
 }
 
 // VehicleSummaryDTO carries isolated vehicle summary data for other modules (Work, Maintenance, Custody)

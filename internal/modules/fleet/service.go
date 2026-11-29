@@ -312,13 +312,22 @@ func (s *vehicleService) SearchByPlateDigits(ctx context.Context, digits string)
 	if err != nil {
 		return nil, err
 	}
+	byPlate, byKey := s.vehicleRepo.FindAssignedDriversMap(ctx)
 	responses := make([]VehicleResponse, len(vehicles))
 	for i, v := range vehicles {
 		needsOil, remaining := calculateVehicleOilStatus(&v)
+		var drvName, drvPhone string
+		if d, ok := byPlate[strings.ToLower(strings.TrimSpace(v.PlateNumber))]; ok {
+			drvName, drvPhone = d[0], d[1]
+		} else if d, ok := byKey[strings.ToLower(strings.TrimSpace(v.KeyNumber))]; ok {
+			drvName, drvPhone = d[0], d[1]
+		}
 		responses[i] = VehicleResponse{
-			Vehicle:        v,
-			NeedsOilChange: needsOil,
-			RemainingOilKM: remaining,
+			Vehicle:             v,
+			NeedsOilChange:      needsOil,
+			RemainingOilKM:      remaining,
+			AssignedDriverName:  drvName,
+			AssignedDriverPhone: drvPhone,
 		}
 	}
 	return responses, nil

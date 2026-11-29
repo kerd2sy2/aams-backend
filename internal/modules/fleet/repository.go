@@ -21,6 +21,7 @@ type VehicleRepository interface {
 	RestoreVehicle(ctx context.Context, vehicle *Vehicle) error
 	FindAll(ctx context.Context, filter VehicleFilter) ([]Vehicle, int64, error)
 	SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error)
+	FindAssignedDriversMap(ctx context.Context) (byPlate map[string][2]string, byKey map[string][2]string)
 	CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error)
 	UpdateOdometer(ctx context.Context, plateNumber string, newKM float64, distance float64) error
 	RecordOilChange(ctx context.Context, id uuid.UUID, currentKM float64) error
@@ -220,6 +221,38 @@ func (r *gormVehicleRepository) SearchByPlateDigits(ctx context.Context, digits 
 		Limit(limit).
 		Find(&vehicles).Error
 	return vehicles, err
+}
+
+func (r *gormVehicleRepository) FindAssignedDriversMap(ctx context.Context) (map[string][2]string, map[string][2]string) {
+	byPlate := make(map[string][2]string)
+	byKey := make(map[string][2]string)
+	var rows []struct {
+		Name             string `gorm:"column:name"`
+		Phone            string `gorm:"column:phone"`
+		MotorcycleNumber string `gorm:"column:motorcycle_number"`
+		KeyNumber        string `gorm:"column:key_number"`
+	}
+	if err := r.db.WithContext(ctx).Table("employees").
+		Select("name, phone, motorcycle_number, key_number").
+		Where("deleted_at IS NULL AND ((motorcycle_number IS NOT NULL AND TRIM(motorcycle_number) != '') OR (key_number IS NOT NULL AND TRIM(key_number) != ''))").
+		Find(&rows).Error; err != nil {
+		return byPlate, byKey
+	}
+	for _, row := range rows {
+		p := strings.ToLower(strings.TrimSpace(row.MotorcycleNumber))
+		k := strings.ToLower(strings.TrimSpace(row.KeyNumber))
+		if p != "" {
+			if _, exists := byPlate[p]; !exists {
+				byPlate[p] = [2]string{row.Name, row.Phone}
+			}
+		}
+		if k != "" {
+			if _, exists := byKey[k]; !exists {
+				byKey[k] = [2]string{row.Name, row.Phone}
+			}
+		}
+	}
+	return byPlate, byKey
 }
 
 func (r *gormVehicleRepository) CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error) {
