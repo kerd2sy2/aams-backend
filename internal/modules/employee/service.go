@@ -221,21 +221,28 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 	}
 	if req.ClearBranch {
 		emp.BranchID = nil
+		emp.Branch = nil
 	} else if req.BranchID != nil {
 		emp.BranchID = req.BranchID
+		emp.Branch = nil
 	}
 	if req.ClearRole || (req.RoleID == nil && (req.Permissions == "" || req.Permissions == "[]")) {
 		emp.RoleID = nil
+		emp.RoleObj = nil
 		emp.RoleName = ""
 		emp.Permissions = ""
 	} else if req.RoleID != nil {
 		emp.RoleID = req.RoleID
+		emp.RoleObj = nil
 		emp.RoleName = req.RoleName
 		emp.Permissions = string(req.Permissions)
 	} else if req.Permissions != "" && req.Permissions != "[]" {
 		emp.Permissions = string(req.Permissions)
 	}
 
+	// Prevent GORM Save() from overwriting updated foreign keys with stale preloaded associations
+	emp.Branch = nil
+	emp.RoleObj = nil
 	if err := s.repo.Update(ctx, emp); err != nil {
 		return nil, fmt.Errorf("فشل في تحديث بيانات الموظف: %w", err)
 	}
@@ -262,6 +269,8 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 				linkedAdmin.Role = emp.JobRole
 			}
 			linkedAdmin.BranchID = emp.BranchID
+			linkedAdmin.Branch = nil
+			linkedAdmin.RoleObj = nil
 			_ = s.adminRepo.Update(ctx, linkedAdmin)
 		}
 	}
