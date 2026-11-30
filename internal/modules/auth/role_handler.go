@@ -119,10 +119,10 @@ func (h *RoleHandler) GetPermissions(c *gin.Context) {
 		"documents.view", "documents.manage",
 		"leaves.view", "leaves.manage",
 		"partners.view", "partners.manage",
-		"users.manage", "roles.manage", "settings.manage",
-		"archive.view",
-		"audit_logs.view", "error_logs.view",
+		"users.view", "users.manage", "roles.view", "roles.manage", "settings.manage",
+		"archive.view", "archive.restore", "archive.delete", "archive.manage",
+		"audit_logs.view", "audit_logs.delete", "error_logs.view",
 	}})
 }
 
-// AdminHandler
+// AdminHandler
