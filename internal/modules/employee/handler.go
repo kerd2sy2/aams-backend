@@ -471,6 +471,7 @@ func (h *EmployeeHandler) UpdateMyProfile(c *gin.Context) {
 		return
 	}
 
+	middleware.InvalidateAuthCache(empID)
 	c.JSON(http.StatusOK, gin.H{
 		"message":  "تم تحديث البيانات بنجاح",
 		"employee": emp,

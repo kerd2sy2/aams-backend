@@ -237,7 +237,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 
 	adminAppPerms := ComputeAppPermissions(adminDTO.Role, adminDTO.Permissions)
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"user":                   adminDTO,
 		"id":                     adminDTO.ID,
 		"name":                   adminDTO.Name,
@@ -254,7 +254,40 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		"google_avatar":          adminDTO.GoogleAvatar,
 		"avatar":                 effectiveAvatar,
 		"personal_image":         effectiveAvatar,
-	})
+	}
+
+	// Hydrate linked employee profile & document fields (iqama, license, expiry dates, etc.)
+	if empVal, ok := c.Get("employee"); ok && empVal != nil {
+		if emp, ok := empVal.(*domain.Employee); ok && emp != nil {
+			cleanDoc := func(s string) string {
+				if strings.HasPrefix(s, "data:") {
+					return ""
+				}
+				return s
+			}
+			resp["employee_id"] = emp.ID
+			if emp.Phone != "" {
+				resp["phone"] = emp.Phone
+			}
+			resp["national_id"] = emp.NationalID
+			resp["employee_number"] = emp.EmployeeNumber
+			resp["motorcycle_number"] = emp.MotorcycleNumber
+			resp["key_number"] = emp.KeyNumber
+			resp["shift"] = emp.Shift
+			resp["vehicle_type"] = emp.VehicleType
+			resp["nationality"] = emp.Nationality
+			resp["date_of_birth"] = emp.DateOfBirth
+			resp["iqama_expiration_date"] = emp.IqamaExpirationDate
+			resp["license_expiration_date"] = emp.LicenseExpirationDate
+			resp["localized_names"] = emp.LocalizedNames
+			resp["national_id_image"] = cleanDoc(emp.NationalIDImage)
+			resp["driving_license_image"] = cleanDoc(emp.DrivingLicenseImage)
+			resp["passport_image"] = cleanDoc(emp.PassportImage)
+			resp["vehicle_registration_image"] = cleanDoc(emp.VehicleRegistrationImage)
+		}
+	}
+
+	c.JSON(http.StatusOK, resp)
 }
 
 func (h *AuthHandler) UpdateAvatar(c *gin.Context) {

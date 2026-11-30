@@ -174,8 +174,12 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 			}
 			effectiveBranchID := admin.BranchID
 			effectivePasswordChangedAt := admin.PasswordChangedAt
+			var linkedEmpForSession *domain.Employee
 			if admin.EmployeeID != nil && empRepo != nil {
 				if linkedEmp, empErr := empRepo.FindByID(dbCtx, *admin.EmployeeID); empErr == nil && linkedEmp != nil {
+					linkedEmp.Barcode = ""
+					linkedEmp.QRCode = ""
+					linkedEmpForSession = linkedEmp
 					if effectiveBranchID == nil && linkedEmp.BranchID != nil {
 						effectiveBranchID = linkedEmp.BranchID
 						admin.BranchID = linkedEmp.BranchID
@@ -207,6 +211,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				passwordChangedAt:     effectivePasswordChangedAt,
 				permissionsConfigured: admin.PermissionsConfigured,
 				admin:                 admin,
+				employee:              linkedEmpForSession,
 				isEmployee:            false,
 				cachedAt:              time.Now(),
 			}
@@ -353,7 +358,7 @@ func applyAuthSessionToContext(c *gin.Context, sess *cachedAuthSession) {
 	c.Set("permissions_configured", sess.permissionsConfigured)
 	c.Set("admin", sess.admin)
 	c.Set("is_employee", sess.isEmployee)
-	if sess.isEmployee && sess.employee != nil {
+	if sess.employee != nil {
 		c.Set("employee", sess.employee)
 	}
 }
