@@ -69,8 +69,8 @@ func (s *workService) StartWork(ctx context.Context, req StartWorkRequest) (*Wor
 		if isBroken {
 			if vehicleInfo.LastOilChangeDate != nil {
 				days := time.Since(*vehicleInfo.LastOilChangeDate).Hours() / 24.0
-				if days >= 5.0 {
-					return nil, fmt.Errorf("يجب تغيير زيت الدباب (%s) أولاً! مر %.0f أيام منذ آخر تغيير زيت (الحد الأقصى 5 أيام)", motorcycleNumber, math.Floor(days))
+				if days >= 4.0 {
+					return nil, fmt.Errorf("يجب تغيير زيت الدباب (%s) أولاً! مر %.0f أيام منذ آخر تغيير زيت (الحد الأقصى 4 أيام)", motorcycleNumber, math.Floor(days))
 				}
 			} else {
 				return nil, fmt.Errorf("يجب تغيير زيت الدباب (%s) أولاً! لم يتم تسجيل تاريخ آخر تغيير زيت", motorcycleNumber)

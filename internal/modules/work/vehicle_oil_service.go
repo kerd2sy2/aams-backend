@@ -52,7 +52,7 @@ func (s *workService) GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.
 			if isBroken {
 				if vInfo.LastOilChangeDate != nil {
 					days := time.Since(*vInfo.LastOilChangeDate).Hours() / 24.0
-					if days >= 5.0 {
+					if days >= 4.0 {
 						needsOil = true
 						remaining = 0
 						remainingDays = 0
@@ -60,14 +60,14 @@ func (s *workService) GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.
 						oilStatusMessage = "اليوم موعد تغيير الزيت للدباب"
 					} else {
 						needsOil = false
-						remDays := 5.0 - days
+						remDays := 4.0 - days
 						remainingDays = int(math.Ceil(remDays))
 						if remainingDays <= 1 {
 							oilStatusMessage = "اليوم موعد تغيير الزيت للدباب"
 						} else {
 							oilStatusMessage = fmt.Sprintf("فاضل %d أيام لتغيير الزيت", remainingDays)
 						}
-						remaining = remDays * 200.0
+						remaining = remDays * 250.0
 						distanceSinceOil = 0
 					}
 				} else {
@@ -164,7 +164,7 @@ func (s *workService) CheckOilChange(ctx context.Context, empID uuid.UUID, motor
 		if isBroken {
 			if vehicleInfo.LastOilChangeDate != nil {
 				days := time.Since(*vehicleInfo.LastOilChangeDate).Hours() / 24.0
-				if days >= 5.0 {
+				if days >= 4.0 {
 					needsOil = true
 					remaining = 0
 					remainingDays = 0
@@ -173,15 +173,15 @@ func (s *workService) CheckOilChange(ctx context.Context, empID uuid.UUID, motor
 					oilStatusMessage = "اليوم موعد تغيير الزيت للدباب"
 				} else {
 					needsOil = false
-					remDays := 5.0 - days
+					remDays := 4.0 - days
 					remainingDays = int(math.Ceil(remDays))
 					if remainingDays <= 1 {
 						oilStatusMessage = "اليوم موعد تغيير الزيت للدباب"
 					} else {
 						oilStatusMessage = fmt.Sprintf("فاضل %d أيام لتغيير الزيت", remainingDays)
 					}
-					remaining = remDays * 200.0
-					pct = (days / 5.0) * 100
+					remaining = remDays * 250.0
+					pct = (days / 4.0) * 100
 					distanceSinceOil = 0
 				}
 			} else {

@@ -240,11 +240,11 @@ func calculateVehicleOilStatus(v *Vehicle) (needsOil bool, remainingKM float64) 
 	if isBroken {
 		if v.LastOilChangeDate != nil {
 			days := time.Since(*v.LastOilChangeDate).Hours() / 24.0
-			if days >= 5.0 {
+			if days >= 4.0 {
 				return true, 0
 			}
-			remDays := 5.0 - days
-			return false, remDays * 200.0
+			remDays := 4.0 - days
+			return false, remDays * 250.0
 		}
 		return true, 0
 	}
