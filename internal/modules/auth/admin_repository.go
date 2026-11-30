@@ -33,6 +33,9 @@ func (r *gormAdminRepository) Update(ctx context.Context, admin *Admin) error {
 		"google_avatar":          admin.GoogleAvatar,
 		"updated_at":             time.Now(),
 	}
+	if admin.PasswordChangedAt != nil {
+		updates["password_changed_at"] = admin.PasswordChangedAt
+	}
 	if err := r.db.WithContext(ctx).Model(&Admin{}).Where("id = ?", admin.ID).Updates(updates).Error; err != nil {
 		return err
 	}

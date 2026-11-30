@@ -8,12 +8,14 @@ import (
 	"fmt"
 
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	rootDomain "delivery-backend/internal/domain"
 	sharedRepo "delivery-backend/internal/repository"
+	"delivery-backend/pkg/middleware"
 
 )
 
@@ -124,7 +126,9 @@ func (s *adminService) Update(ctx context.Context, id uuid.UUID, req UpdateAdmin
 	if req.Password != "" {
 		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 		if err == nil {
+			now := time.Now().UTC()
 			admin.Password = string(hashed)
+			admin.PasswordChangedAt = &now
 		}
 	}
 	if req.Avatar != "" {
@@ -171,10 +175,17 @@ func (s *adminService) Update(ctx context.Context, id uuid.UUID, req UpdateAdmin
 			if req.BranchID != nil || req.ClearBranch {
 				targetEmp.BranchID = admin.BranchID
 			}
+			if req.Password != "" && admin.Password != "" {
+				now := time.Now().UTC()
+				targetEmp.PasswordHash = admin.Password
+				targetEmp.PasswordChangedAt = &now
+			}
 			_ = s.empRepo.Update(ctx, targetEmp)
+			middleware.InvalidateAuthCache(targetEmp.ID)
 		}
 	}
 
+	middleware.InvalidateAuthCache(admin.ID)
 	return s.repo.FindByID(ctx, admin.ID)
 }
 
@@ -232,9 +243,18 @@ func (s *adminService) ChangePassword(ctx context.Context, id uuid.UUID, oldPass
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
 	admin.Password = string(hashed)
 	admin.MustChangePassword = false
-	return s.repo.Update(ctx, admin)
+	admin.PasswordChangedAt = &now
+	if err := s.repo.Update(ctx, admin); err != nil {
+		return err
+	}
+	middleware.InvalidateAuthCache(admin.ID)
+	if admin.EmployeeID != nil {
+		middleware.InvalidateAuthCache(*admin.EmployeeID)
+	}
+	return nil
 }
 
 func (s *adminService) PromoteEmployee(ctx context.Context, req PromoteEmployeeRequest) (*Admin, error) {

@@ -308,16 +308,31 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (*L
 		return nil, errors.New("المستخدم غير موجود")
 	}
 
+	if admin.PasswordChangedAt != nil && !admin.PasswordChangedAt.IsZero() {
+		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
+			return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
+		}
+	}
+
 	branchName := ""
 	if admin.Branch != nil {
 		branchName = admin.Branch.Name
 	}
-	if admin.BranchID == nil && admin.EmployeeID != nil {
+	if admin.EmployeeID != nil {
 		if empMap, empErr := s.adminRepo.FindEmployeeByLogin(ctx, admin.EmployeeID.String()); empErr == nil && empMap != nil {
-			if bid := parseBranchIDFromMap(empMap); bid != nil {
-				admin.BranchID = bid
-				if bn, ok := empMap["branch_name"].(string); ok && branchName == "" {
-					branchName = bn
+			if rawChangedAt, ok := empMap["password_changed_at"]; ok && rawChangedAt != nil {
+				if changedAt, ok := rawChangedAt.(*time.Time); ok && changedAt != nil && !changedAt.IsZero() {
+					if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(changedAt.Add(-2*time.Second)) {
+						return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
+					}
+				}
+			}
+			if admin.BranchID == nil {
+				if bid := parseBranchIDFromMap(empMap); bid != nil {
+					admin.BranchID = bid
+					if bn, ok := empMap["branch_name"].(string); ok && branchName == "" {
+						branchName = bn
+					}
 				}
 			}
 		}

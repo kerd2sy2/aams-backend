@@ -399,6 +399,7 @@ func (h *EmployeeHandler) ChangeMyPassword(c *gin.Context) {
 		return
 	}
 
+	middleware.InvalidateAuthCache(empID)
 	c.JSON(http.StatusOK, gin.H{"message": "تم تغيير كلمة المرور بنجاح"})
 }
 

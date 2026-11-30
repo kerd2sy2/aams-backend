@@ -55,9 +55,17 @@ func init() {
 	}()
 }
 
-// InvalidateAuthCache clears a user's cached auth session immediately
+// InvalidateAuthCache clears a user's cached auth session immediately (including any linked admin/employee session)
 func InvalidateAuthCache(id uuid.UUID) {
 	authSessionCache.Delete(id)
+	authSessionCache.Range(func(key, value interface{}) bool {
+		if sess, ok := value.(*cachedAuthSession); ok {
+			if sess.employeeID != nil && *sess.employeeID == id {
+				authSessionCache.Delete(key)
+			}
+		}
+		return true
+	})
 }
 
 func isTokenRevokedByPasswordChange(claims *jwt.Claims, passwordChangedAt *time.Time) bool {
@@ -165,12 +173,20 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				roleName = admin.RoleObj.Name
 			}
 			effectiveBranchID := admin.BranchID
-			if effectiveBranchID == nil && admin.EmployeeID != nil && empRepo != nil {
-				if linkedEmp, empErr := empRepo.FindByID(dbCtx, *admin.EmployeeID); empErr == nil && linkedEmp != nil && linkedEmp.BranchID != nil {
-					effectiveBranchID = linkedEmp.BranchID
-					admin.BranchID = linkedEmp.BranchID
-					if admin.Branch == nil {
-						admin.Branch = linkedEmp.Branch
+			effectivePasswordChangedAt := admin.PasswordChangedAt
+			if admin.EmployeeID != nil && empRepo != nil {
+				if linkedEmp, empErr := empRepo.FindByID(dbCtx, *admin.EmployeeID); empErr == nil && linkedEmp != nil {
+					if effectiveBranchID == nil && linkedEmp.BranchID != nil {
+						effectiveBranchID = linkedEmp.BranchID
+						admin.BranchID = linkedEmp.BranchID
+						if admin.Branch == nil {
+							admin.Branch = linkedEmp.Branch
+						}
+					}
+					if linkedEmp.PasswordChangedAt != nil && !linkedEmp.PasswordChangedAt.IsZero() {
+						if effectivePasswordChangedAt == nil || linkedEmp.PasswordChangedAt.After(*effectivePasswordChangedAt) {
+							effectivePasswordChangedAt = linkedEmp.PasswordChangedAt
+						}
 					}
 				}
 			}
@@ -188,6 +204,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				roleID:                admin.RoleID,
 				branchID:              effectiveBranchID,
 				mustChangePassword:    admin.MustChangePassword,
+				passwordChangedAt:     effectivePasswordChangedAt,
 				permissionsConfigured: admin.PermissionsConfigured,
 				admin:                 admin,
 				isEmployee:            false,
@@ -195,6 +212,14 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 			}
 			authSessionCache.Store(claims.AdminID, sess)
 			authLookupLocks[lockIdx].Unlock()
+
+			if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
+				c.JSON(http.StatusUnauthorized, gin.H{
+					"error": "تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى",
+				})
+				c.Abort()
+				return
+			}
 
 			applyAuthSessionToContext(c, sess)
 			c.Next()
