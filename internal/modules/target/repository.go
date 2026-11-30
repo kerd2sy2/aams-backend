@@ -2,6 +2,7 @@ package target
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -182,12 +183,97 @@ func (r *gormTargetRepository) FindIdentifierByIDOrCode(ctx context.Context, idO
 	return &newIdent, nil
 }
 
+func normalizeTargetAppKey(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(v, "ninja") || strings.Contains(v, "نينجا"):
+		return "NINJA"
+	case strings.Contains(v, "keeta") || strings.Contains(v, "كيتا"):
+		return "KEETA"
+	case strings.Contains(v, "hunger") || strings.Contains(v, "هنجر") || strings.Contains(v, "هنقر"):
+		return "HUNGER"
+	default:
+		return strings.ToUpper(strings.TrimSpace(raw))
+	}
+}
+
 func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context, idOrCode string, employeeID *string) error {
 	ident, err := r.FindIdentifierByIDOrCode(ctx, idOrCode)
 	if err != nil || ident == nil {
 		return err
 	}
 
+	codeToSet := strings.TrimSpace(ident.Code)
+	if codeToSet == "" {
+		codeToSet = strings.TrimSpace(ident.Name)
+	}
+	normApp := normalizeTargetAppKey(ident.AppName)
+	now := time.Now().UTC()
+
+	type empRow struct {
+		ID              uuid.UUID `gorm:"column:id"`
+		Name            string    `gorm:"column:name"`
+		AssignedApps    string    `gorm:"column:assigned_apps"`
+		ApplicationID   string    `gorm:"column:application_id"`
+		ApplicationType string    `gorm:"column:application_type"`
+	}
+
+	// Step 1: Unlink any employee(s) currently holding this identifier code
+	var holders []empRow
+	_ = r.db.WithContext(ctx).Table("employees").
+		Select("id, name, assigned_apps, application_id, application_type").
+		Where("deleted_at IS NULL AND (TRIM(application_id) = ? OR assigned_apps LIKE ?)", codeToSet, "%"+codeToSet+"%").
+		Find(&holders).Error
+
+	for _, h := range holders {
+		appsMap := map[string]string{}
+		if strings.HasPrefix(strings.TrimSpace(h.AssignedApps), "{") {
+			_ = json.Unmarshal([]byte(h.AssignedApps), &appsMap)
+		}
+		changed := false
+		for k, v := range appsMap {
+			if strings.TrimSpace(v) == codeToSet {
+				delete(appsMap, k)
+				changed = true
+			}
+		}
+		newAppID := strings.TrimSpace(h.ApplicationID)
+		newAppType := strings.TrimSpace(h.ApplicationType)
+		if newAppID == codeToSet {
+			newAppID = ""
+			newAppType = ""
+			for k, v := range appsMap {
+				if strings.TrimSpace(v) != "" {
+					newAppType = k
+					newAppID = strings.TrimSpace(v)
+					break
+				}
+			}
+			changed = true
+		}
+		if changed {
+			jsonBytes, _ := json.Marshal(appsMap)
+			newAssignedJSON := ""
+			if len(appsMap) > 0 {
+				newAssignedJSON = string(jsonBytes)
+			}
+			_ = r.db.WithContext(ctx).Table("employees").
+				Where("id = ?", h.ID).
+				Updates(map[string]interface{}{
+					"assigned_apps":    newAssignedJSON,
+					"application_id":   newAppID,
+					"application_type": newAppType,
+				}).Error
+		}
+	}
+
+	// Close any open handover record for this identifier code
+	_ = r.db.WithContext(ctx).Exec(
+		`UPDATE identifier_assignments SET ended_at = ? WHERE identifier_code = ? AND ended_at IS NULL`,
+		now, codeToSet,
+	).Error
+
+	// If unlinking (empty/nil employee_id), we are done
 	if employeeID == nil || strings.TrimSpace(*employeeID) == "" {
 		return nil
 	}
@@ -197,22 +283,58 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 		return nil
 	}
 
-	codeToSet := ident.Code
-	if codeToSet == "" {
-		codeToSet = ident.Name
+	// Step 2: Assign this identifier to the target employee
+	var target empRow
+	if err := r.db.WithContext(ctx).Table("employees").
+		Select("id, name, assigned_apps, application_id, application_type").
+		Where("id = ? AND deleted_at IS NULL", empUUID).
+		First(&target).Error; err != nil {
+		return err
 	}
+
+	appsMap := map[string]string{}
+	if strings.HasPrefix(strings.TrimSpace(target.AssignedApps), "{") {
+		_ = json.Unmarshal([]byte(target.AssignedApps), &appsMap)
+	}
+	if oldApp := normalizeTargetAppKey(target.ApplicationType); oldApp != "" && strings.TrimSpace(target.ApplicationID) != "" {
+		if _, ok := appsMap[oldApp]; !ok {
+			appsMap[oldApp] = strings.TrimSpace(target.ApplicationID)
+		}
+	}
+	// If target employee already held a different code on this platform, close its open assignment record
+	if prevCode, exists := appsMap[normApp]; exists && strings.TrimSpace(prevCode) != "" && strings.TrimSpace(prevCode) != codeToSet {
+		_ = r.db.WithContext(ctx).Exec(
+			`UPDATE identifier_assignments SET ended_at = ? WHERE employee_id = ? AND identifier_code = ? AND ended_at IS NULL`,
+			now, empUUID.String(), strings.TrimSpace(prevCode),
+		).Error
+	}
+	appsMap[normApp] = codeToSet
+	jsonBytes, _ := json.Marshal(appsMap)
+
+	newAppID := strings.TrimSpace(target.ApplicationID)
+	newAppType := strings.TrimSpace(target.ApplicationType)
+	if newAppID == "" || normalizeTargetAppKey(newAppType) == normApp {
+		newAppID = codeToSet
+		newAppType = normApp
+	}
+
 	_ = r.db.WithContext(ctx).Table("employees").
 		Where("id = ? AND deleted_at IS NULL", empUUID).
 		Updates(map[string]interface{}{
-			"application_id":   codeToSet,
-			"application_type": ident.AppName,
+			"assigned_apps":    string(jsonBytes),
+			"application_id":   newAppID,
+			"application_type": newAppType,
 		}).Error
 
-	var emp struct {
-		Name string `gorm:"column:name"`
-	}
-	if err := r.db.WithContext(ctx).Table("employees").Select("name").Where("id = ?", empUUID).Scan(&emp).Error; err == nil && emp.Name != "" {
-		driver, _ := r.FindOrCreateDriver(ctx, emp.Name)
+	// Record handover assignment in identifier_assignments
+	_ = r.db.WithContext(ctx).Exec(
+		`INSERT INTO identifier_assignments (id, identifier_code, app_name, employee_id, employee_name, started_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		uuid.New().String(), codeToSet, normApp, empUUID.String(), target.Name, now, now,
+	).Error
+
+	if target.Name != "" {
+		driver, _ := r.FindOrCreateDriver(ctx, target.Name)
 		if driver != nil {
 			driver.EmployeeID = &empUUID
 			_ = r.db.WithContext(ctx).Save(driver).Error
