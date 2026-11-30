@@ -74,6 +74,7 @@ func main() {
 
 	seedDemoReviewer(db)
 	startIqamaExpirationChecker(db)
+	startNotificationArchiver(db)
 
 	adminRepo := repository.NewAdminRepository(db)
 	empRepo := repository.NewEmployeeRepository(db)

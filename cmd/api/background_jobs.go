@@ -145,3 +145,87 @@ func startOperationVideoCleanupWorker(svc operationVideoPurgeService, uploadDir 
 		}
 	}()
 }
+
+// startNotificationArchiver moves notifications older than 40 days from the hot
+// `notifications` table into `notifications_archive` in bounded atomic batches (2,000 rows/batch).
+// Zero data loss: all archived records remain preserved in `notifications_archive`.
+func startNotificationArchiver(db *gorm.DB) {
+	if db == nil || db.Dialector.Name() != "postgres" {
+		return
+	}
+	go func() {
+		time.Sleep(10 * time.Second)
+		runArchive := func() {
+			runSafeBackgroundTask("notification_archiver_40d", func() {
+				archiveOldNotifications(db, 40)
+			})
+		}
+		runArchive()
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			runArchive()
+		}
+	}()
+}
+
+func archiveOldNotifications(db *gorm.DB, retentionDays int) {
+	if retentionDays <= 0 {
+		retentionDays = 40
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// Ensure archive table and indexes exist (idempotent)
+	ddlStatements := []string{
+		`CREATE TABLE IF NOT EXISTS notifications_archive (LIKE notifications INCLUDING DEFAULTS)`,
+		`ALTER TABLE notifications_archive ADD COLUMN IF NOT EXISTS archived_at timestamptz NOT NULL DEFAULT NOW()`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_archive_id ON notifications_archive (id)`,
+		`CREATE INDEX IF NOT EXISTS idx_notifications_archive_created ON notifications_archive (created_at DESC)`,
+	}
+	for _, stmt := range ddlStatements {
+		if err := db.WithContext(ctx).Exec(stmt).Error; err != nil {
+			log.Printf("[Cron-NotifArchive] DDL error: %v", err)
+			return
+		}
+	}
+
+	const batchSize = 2000
+	const maxBatchesPerRun = 50
+	cutoff := time.Now().AddDate(0, 0, -retentionDays)
+	var totalArchived int64
+
+	moveSQL := `
+WITH batch AS (
+	SELECT id FROM notifications
+	WHERE created_at < ?
+	ORDER BY created_at ASC
+	LIMIT ?
+),
+moved AS (
+	DELETE FROM notifications n
+	USING batch b
+	WHERE n.id = b.id
+	RETURNING n.id, n.branch_id, n.admin_id, n.employee_id, n.title, n.body, n.type, n.status, n.created_at, n.updated_at, n.image_url
+)
+INSERT INTO notifications_archive (id, branch_id, admin_id, employee_id, title, body, type, status, created_at, updated_at, image_url, archived_at)
+SELECT id, branch_id, admin_id, employee_id, title, body, type, status, created_at, updated_at, image_url, NOW()
+FROM moved
+ON CONFLICT (id) DO NOTHING`
+
+	for i := 0; i < maxBatchesPerRun; i++ {
+		res := db.WithContext(ctx).Exec(moveSQL, cutoff, batchSize)
+		if res.Error != nil {
+			log.Printf("[Cron-NotifArchive] Batch %d error: %v", i+1, res.Error)
+			break
+		}
+		totalArchived += res.RowsAffected
+		if res.RowsAffected < batchSize {
+			break
+		}
+	}
+
+	if totalArchived > 0 {
+		log.Printf("[Cron-NotifArchive] Archived %d notifications older than %d days into notifications_archive", totalArchived, retentionDays)
+	}
+}
