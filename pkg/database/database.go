@@ -96,7 +96,7 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_username_lower ON admins (LOWER(username)) WHERE deleted_at IS NULL")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_days_branch_date ON custody_days (branch_id, date DESC)")
 		rawDB.Exec("DROP INDEX IF EXISTS idx_custody_expenses_day_id")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_order_live ON custody_expenses (custody_day_id, sort_order, created_at) WHERE deleted_at IS NULL")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_created ON custody_expenses (custody_day_id, created_at DESC)")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_logs_branch_date ON custody_logs (branch_id, date)")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_admin_status_created ON notifications (admin_id, status, created_at DESC)")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_emp_status_created ON notifications (employee_id, status, created_at DESC)")
