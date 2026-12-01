@@ -39,7 +39,8 @@ func isProtectedDeveloperAccount(admin *Admin) bool {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(admin.Role), "SUPER_ADMIN") ||
-		strings.EqualFold(strings.TrimSpace(admin.Username), "aams")
+		strings.EqualFold(strings.TrimSpace(admin.Username), "aams") ||
+		strings.EqualFold(strings.TrimSpace(admin.Email), "aams@aams-system.internal")
 }
 
 func (s *adminService) Create(ctx context.Context, req CreateAdminRequest) (*Admin, error) {

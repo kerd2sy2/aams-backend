@@ -247,6 +247,16 @@ func (s *hrLegalService) RequestMyAdvance(ctx context.Context, empID uuid.UUID, 
 func (h *HRLegalHandler) GetMyAdvances(c *gin.Context) {
 	empID, ok := resolveAuthenticatedEmployeeID(c)
 	if !ok {
+		// Pure Admin accounts (e.g. SUPER_ADMIN / developer with no linked employee row)
+		// are validly authenticated; return empty advances instead of 401 so mobile clients never force-logout.
+		if _, hasAdmin := c.Get("admin_id"); hasAdmin {
+			c.JSON(http.StatusOK, &MyAdvancesResponse{
+				Data:               []InvestigationResponse{},
+				MonthlyLimit:       DriverMonthlyAdvanceLimit,
+				RemainingThisMonth: DriverMonthlyAdvanceLimit,
+			})
+			return
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
 		return
 	}

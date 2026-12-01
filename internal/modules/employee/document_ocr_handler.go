@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,8 +210,19 @@ func resolveDocumentImageBase64(rawB64, imageURL string) (string, error) {
 	}
 
 	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		parsedURL, errParse := url.Parse(u)
+		if errParse != nil || parsedURL == nil {
+			return "", fmt.Errorf("invalid image url")
+		}
+		host := strings.ToLower(parsedURL.Hostname())
+		allowed := (host == "aams.kerd2sy.com" || host == "api.kerd2sy.com" || host == "127.0.0.1") &&
+			strings.HasPrefix(parsedURL.Path, "/uploads/") &&
+			!strings.Contains(parsedURL.Path, "..")
+		if !allowed {
+			return "", fmt.Errorf("blocked untrusted image source")
+		}
 		client := &http.Client{Timeout: 8 * time.Second}
-		resp, err := client.Get(u)
+		resp, err := client.Get(parsedURL.String())
 		if err != nil {
 			return "", err
 		}

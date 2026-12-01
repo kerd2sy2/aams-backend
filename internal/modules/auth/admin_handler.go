@@ -74,10 +74,12 @@ func (h *AdminHandler) Update(c *gin.Context) {
 	admin, err := h.svc.Update(c.Request.Context(), id, req)
 	if err != nil {
 		status := http.StatusBadRequest
+		msg := err.Error()
 		if errors.Is(err, ErrProtectedDeveloperAccount) {
-			status = http.StatusForbidden
+			status = http.StatusNotFound
+			msg = "المستخدم غير موجود"
 		}
-		c.JSON(status, gin.H{"error": err.Error()})
+		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 
@@ -94,10 +96,12 @@ func (h *AdminHandler) Delete(c *gin.Context) {
 
 	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
 		status := http.StatusInternalServerError
+		msg := err.Error()
 		if errors.Is(err, ErrProtectedDeveloperAccount) {
-			status = http.StatusForbidden
+			status = http.StatusNotFound
+			msg = "المستخدم غير موجود"
 		}
-		c.JSON(status, gin.H{"error": err.Error()})
+		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 
