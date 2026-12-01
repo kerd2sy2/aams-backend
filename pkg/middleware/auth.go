@@ -248,13 +248,10 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 					}
 				}
 
-				// Check if there is an Admin linked to this Employee
+				// Check if there is an Admin explicitly linked to this Employee (strictly by EmployeeID — never by mutable Phone!)
 				var linkedAdmin *domain.Admin
 				if adminRepo != nil {
 					linkedAdmin, _ = adminRepo.FindByEmployeeID(dbCtx, emp.ID)
-					if linkedAdmin == nil && emp.Phone != "" {
-						linkedAdmin, _ = adminRepo.FindByPhone(dbCtx, emp.Phone)
-					}
 				}
 
 				effectiveBranchID := emp.BranchID

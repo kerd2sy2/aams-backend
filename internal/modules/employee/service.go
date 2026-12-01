@@ -260,19 +260,26 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 		emp.ApplicationID,
 	)
 
-	// Bidirectional sync: keep any Admin linked to this Employee aligned
+	// Bidirectional sync: keep any non-executive Admin linked to this Employee aligned
+	// Security: never escalate a linked admin to SUPER_ADMIN/OWNER/GENERAL_MANAGER or wildcard "*" via employee edits
 	if s.adminRepo != nil {
 		if linkedAdmin, _ := s.adminRepo.FindByEmployeeID(ctx, emp.ID); linkedAdmin != nil {
-			linkedAdmin.RoleID = emp.RoleID
-			linkedAdmin.Permissions = emp.Permissions
-			linkedAdmin.PermissionsConfigured = (emp.Permissions != "")
-			if emp.JobRole != "" {
-				linkedAdmin.Role = emp.JobRole
+			curRole := strings.ToUpper(strings.TrimSpace(linkedAdmin.Role))
+			newRole := strings.ToUpper(strings.TrimSpace(emp.JobRole))
+			isProtected := curRole == "SUPER_ADMIN" || strings.EqualFold(strings.TrimSpace(linkedAdmin.Username), "aams")
+			isEscalation := newRole == "SUPER_ADMIN" || newRole == "OWNER" || newRole == "GENERAL_MANAGER" || strings.Contains(emp.Permissions, `"*"`)
+			if !isProtected && !isEscalation {
+				linkedAdmin.RoleID = emp.RoleID
+				linkedAdmin.Permissions = emp.Permissions
+				linkedAdmin.PermissionsConfigured = (emp.Permissions != "")
+				if emp.JobRole != "" {
+					linkedAdmin.Role = emp.JobRole
+				}
+				linkedAdmin.BranchID = emp.BranchID
+				linkedAdmin.Branch = nil
+				linkedAdmin.RoleObj = nil
+				_ = s.adminRepo.Update(ctx, linkedAdmin)
 			}
-			linkedAdmin.BranchID = emp.BranchID
-			linkedAdmin.Branch = nil
-			linkedAdmin.RoleObj = nil
-			_ = s.adminRepo.Update(ctx, linkedAdmin)
 		}
 	}
 

@@ -215,13 +215,24 @@ func resolveDocumentImageBase64(rawB64, imageURL string) (string, error) {
 			return "", fmt.Errorf("invalid image url")
 		}
 		host := strings.ToLower(parsedURL.Hostname())
-		allowed := (host == "aams.kerd2sy.com" || host == "api.kerd2sy.com" || host == "127.0.0.1") &&
+		allowedPort := strings.TrimSpace(os.Getenv("PORT"))
+		if allowedPort == "" {
+			allowedPort = "8081"
+		}
+		isInternalUploads := host == "127.0.0.1" && parsedURL.Port() == allowedPort
+		isTrustedPublic := parsedURL.Scheme == "https" && (host == "aams.kerd2sy.com" || host == "api.kerd2sy.com")
+		allowed := (isInternalUploads || isTrustedPublic) &&
 			strings.HasPrefix(parsedURL.Path, "/uploads/") &&
 			!strings.Contains(parsedURL.Path, "..")
 		if !allowed {
 			return "", fmt.Errorf("blocked untrusted image source")
 		}
-		client := &http.Client{Timeout: 8 * time.Second}
+		client := &http.Client{
+			Timeout: 8 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 		resp, err := client.Get(parsedURL.String())
 		if err != nil {
 			return "", err

@@ -133,10 +133,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 			}
 
 			if !matched {
-				if pwdHash != "" && !mustChange {
-					return nil, errors.New("رقم الجوال أو كلمة المرور غير صحيحة")
-				}
-				return nil, errors.New("كلمة المرور غير صحيحة، كلمة المرور هي آخر 4 أرقام من رقم الجوال")
+				return nil, errors.New("رقم الجوال أو كلمة المرور غير صحيحة")
 			}
 
 			delete(empMap, "password_hash")

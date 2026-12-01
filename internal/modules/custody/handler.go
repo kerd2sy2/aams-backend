@@ -19,28 +19,30 @@ func NewCustodyHandler(svc CustodyService) *CustodyHandler {
 	return &CustodyHandler{svc: svc}
 }
 
-func custodyBranchID(c *gin.Context) *uuid.UUID {
+func custodyBranchID(c *gin.Context) (*uuid.UUID, bool) {
 	scope, err := middleware.ResolveBranchScope(c)
-	if err == nil && scope != nil {
-		if scope.BranchID != nil && *scope.BranchID != uuid.Nil {
-			return scope.BranchID
-		}
-		if scope.IsGlobal {
-			if s := c.GetHeader("X-Branch-ID"); s != "" {
-				if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
-					return &id
-				}
-			}
-			if s := c.Query("branch_id"); s != "" {
-				if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
-					return &id
-				}
-			}
-		}
-		return scope.BranchID
+	if err != nil || scope == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بالوصول إلى بيانات هذا الفرع"})
+		return nil, false
 	}
-	// Never trust client-supplied branch headers/params when ResolveBranchScope fails
-	return nil
+	if scope.BranchID != nil && *scope.BranchID != uuid.Nil {
+		return scope.BranchID, true
+	}
+	if scope.IsGlobal {
+		if s := c.GetHeader("X-Branch-ID"); s != "" {
+			if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
+				return &id, true
+			}
+		}
+		if s := c.Query("branch_id"); s != "" {
+			if id, err := uuid.Parse(s); err == nil && id != uuid.Nil {
+				return &id, true
+			}
+		}
+		return nil, true
+	}
+	c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بالوصول بدون تحديد الفرع"})
+	return nil, false
 }
 
 func getAdminInfo(c *gin.Context) (*uuid.UUID, string, string) {
@@ -70,7 +72,10 @@ func getAdminInfo(c *gin.Context) (*uuid.UUID, string, string) {
 }
 
 func (h *CustodyHandler) List(c *gin.Context) {
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	result, err := h.svc.List(c.Request.Context(), branchID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -86,7 +91,11 @@ func (h *CustodyHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if bid := custodyBranchID(c); bid != nil {
+	bid, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
+	if bid != nil {
 		req.BranchID = bid
 	} else if req.BranchID == nil {
 		primaryBranchID := uuid.MustParse("0b52c83c-4a37-4950-8040-fcb00fa718b3")
@@ -109,7 +118,11 @@ func (h *CustodyHandler) AddAmount(c *gin.Context) {
 		return
 	}
 
-	if bid := custodyBranchID(c); bid != nil {
+	bid, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
+	if bid != nil {
 		req.BranchID = bid
 	}
 
@@ -135,7 +148,10 @@ func (h *CustodyHandler) AddExpense(c *gin.Context) {
 		return
 	}
 
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	adminID, adminName, adminUsername := getAdminInfo(c)
 	result, err := h.svc.AddExpense(c.Request.Context(), dayID, branchID, req, adminID, adminName, adminUsername)
 	if err != nil {
@@ -158,7 +174,10 @@ func (h *CustodyHandler) UpdateExpense(c *gin.Context) {
 		return
 	}
 
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	adminID, adminName, adminUsername := getAdminInfo(c)
 	result, err := h.svc.UpdateExpense(c.Request.Context(), expenseID, branchID, req, adminID, adminName, adminUsername)
 	if err != nil {
@@ -175,7 +194,10 @@ func (h *CustodyHandler) DeleteExpense(c *gin.Context) {
 		return
 	}
 
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	adminID, adminName, adminUsername := getAdminInfo(c)
 	result, err := h.svc.DeleteExpense(c.Request.Context(), expenseID, branchID, adminID, adminName, adminUsername)
 	if err != nil {
@@ -192,7 +214,11 @@ func (h *CustodyHandler) GetLogs(c *gin.Context) {
 		return
 	}
 
-	if bid := custodyBranchID(c); bid != nil {
+	bid, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
+	if bid != nil {
 		filter.BranchID = bid.String()
 	}
 
@@ -221,7 +247,10 @@ func (h *CustodyHandler) DeleteLog(c *gin.Context) {
 		return
 	}
 
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	adminID, adminName, adminUsername := getAdminInfo(c)
 	if err := h.svc.DeleteLog(c.Request.Context(), id, branchID, adminID, adminName, adminUsername); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -238,7 +267,10 @@ func (h *CustodyHandler) SetLedgerImage(c *gin.Context) {
 		return
 	}
 
-	branchID := custodyBranchID(c)
+	branchID, ok := custodyBranchID(c)
+	if !ok {
+		return
+	}
 	adminID, adminName, adminUsername := getAdminInfo(c)
 	result, err := h.svc.SetLedgerImage(c.Request.Context(), branchID, req, adminID, adminName, adminUsername)
 	if err != nil {
