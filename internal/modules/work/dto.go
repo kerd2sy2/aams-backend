@@ -73,31 +73,33 @@ type EndWorkRequest struct {
 }
 
 type ReviewWorkSessionRequest struct {
-	IsReviewed     bool          `json:"is_reviewed"`
-	ReviewNotes    string        `json:"review_notes"`
-	OrdersCount    *int          `json:"orders_count,omitempty"`
-	EndKM          *float64      `json:"end_km,omitempty"`
-	StartKM        *float64      `json:"start_km,omitempty"`
-	FuelCost       *float64      `json:"fuel_cost,omitempty"`
-	ReviewVideoURL *string       `json:"review_video_url,omitempty"`
-	StartTime      *FlexibleTime `json:"start_time,omitempty"`
-	EndTime        *FlexibleTime `json:"end_time,omitempty"`
-	ApplicationID  *string       `json:"application_id,omitempty"`
+	IsReviewed     bool           `json:"is_reviewed"`
+	ReviewNotes    string         `json:"review_notes"`
+	OrdersCount    *int           `json:"orders_count,omitempty"`
+	AppOrders      []AppOrderItem `json:"app_orders,omitempty"`
+	EndKM          *float64       `json:"end_km,omitempty"`
+	StartKM        *float64       `json:"start_km,omitempty"`
+	FuelCost       *float64       `json:"fuel_cost,omitempty"`
+	ReviewVideoURL *string        `json:"review_video_url,omitempty"`
+	StartTime      *FlexibleTime  `json:"start_time,omitempty"`
+	EndTime        *FlexibleTime  `json:"end_time,omitempty"`
+	ApplicationID  *string        `json:"application_id,omitempty"`
 }
 
 type UpdateWorkSessionRequest struct {
-	EmployeeID      string        `json:"employee_id"`
-	StartKM         float64       `json:"start_km"`
-	StartKMImage    string        `json:"start_km_image"`
-	StartPlateImage string        `json:"start_plate_image"`
-	EndKM           float64       `json:"end_km"`
-	EndKMImage      string        `json:"end_km_image"`
-	OrdersCount     int           `json:"orders_count"`
-	FuelCost        float64       `json:"fuel_cost"`
-	StartTime       *FlexibleTime `json:"start_time"`
-	EndTime         *FlexibleTime `json:"end_time"`
-	ApplicationType string        `json:"application_type"`
-	Notes           string        `json:"notes"`
+	EmployeeID      string         `json:"employee_id"`
+	StartKM         float64        `json:"start_km"`
+	StartKMImage    string         `json:"start_km_image"`
+	StartPlateImage string         `json:"start_plate_image"`
+	EndKM           float64        `json:"end_km"`
+	EndKMImage      string         `json:"end_km_image"`
+	OrdersCount     int            `json:"orders_count"`
+	AppOrders       []AppOrderItem `json:"app_orders,omitempty"`
+	FuelCost        float64        `json:"fuel_cost"`
+	StartTime       *FlexibleTime  `json:"start_time"`
+	EndTime         *FlexibleTime  `json:"end_time"`
+	ApplicationType string         `json:"application_type"`
+	Notes           string         `json:"notes"`
 }
 
 type OilChangeCheckResponse struct {

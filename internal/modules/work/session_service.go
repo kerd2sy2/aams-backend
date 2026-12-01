@@ -93,7 +93,18 @@ func (s *workService) UpdateWorkSession(ctx context.Context, sessionID uuid.UUID
 	if session.EndKM >= session.StartKM {
 		session.Distance = session.EndKM - session.StartKM
 	}
-	if req.OrdersCount >= 0 {
+	if len(req.AppOrders) > 0 {
+		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
+			session.AppOrdersJSON = string(b)
+		}
+		sum := 0
+		for _, ao := range req.AppOrders {
+			if ao.OrdersCount > 0 {
+				sum += ao.OrdersCount
+			}
+		}
+		session.OrdersCount = sum
+	} else if req.OrdersCount >= 0 {
 		session.OrdersCount = req.OrdersCount
 		reconcileAppOrdersJSON(session, req.OrdersCount)
 	}
@@ -133,7 +144,27 @@ func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, re
 		}
 	}
 
-	if req.OrdersCount != nil {
+	if len(req.AppOrders) > 0 {
+		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
+			session.AppOrdersJSON = string(b)
+		}
+		sum := 0
+		for _, ao := range req.AppOrders {
+			if ao.OrdersCount > 0 {
+				sum += ao.OrdersCount
+			}
+		}
+		if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
+			session.OriginalOrdersCount = session.OrdersCount
+		}
+		if sum != session.OrdersCount {
+			session.IsEditedBySupervisor = true
+			if reviewerName != "" {
+				session.EditedByName = reviewerName
+			}
+		}
+		session.OrdersCount = sum
+	} else if req.OrdersCount != nil {
 		if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
 			session.OriginalOrdersCount = session.OrdersCount
 		}
