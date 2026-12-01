@@ -97,6 +97,9 @@ func (s *workService) UpdateWorkSession(ctx context.Context, sessionID uuid.UUID
 		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
 			session.AppOrdersJSON = string(b)
 		}
+		if req.AppOrders[0].AppType != "" {
+			session.ApplicationType = req.AppOrders[0].AppType
+		}
 		sum := 0
 		for _, ao := range req.AppOrders {
 			if ao.OrdersCount > 0 {
@@ -147,6 +150,9 @@ func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, re
 	if len(req.AppOrders) > 0 {
 		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
 			session.AppOrdersJSON = string(b)
+		}
+		if req.AppOrders[0].AppType != "" {
+			session.ApplicationType = req.AppOrders[0].AppType
 		}
 		sum := 0
 		for _, ao := range req.AppOrders {
