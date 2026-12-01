@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -429,9 +430,24 @@ func (s *employeeService) UpdateMyProfile(ctx context.Context, id uuid.UUID, req
 			}
 			if ocr.NationalID != "" {
 				ownID := extractASCIIOnlyDigits(emp.NationalID)
-				cardID := extractASCIIOnlyDigits(ocr.NationalID)
-				if len(ownID) >= 8 && len(cardID) >= 8 && ownID != cardID {
-					return nil, errors.New("هذه الإقامة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك")
+				cardID := normalizeSaudiID(ocr.NationalID)
+				if len(ownID) >= 8 && len(cardID) >= 8 && !isSaudiIDMatch(ownID, cardID) {
+					// Re-verify with Gemini Vision before rejecting if result came only from local OCR
+					if ocr.Engine != "hybrid_local_gemini" && ocr.Engine != "gemini" {
+						if imgB64, errImg := resolveDocumentImageBase64("", v); errImg == nil && imgB64 != "" {
+							if gem, errG := callGeminiDocumentOCR(imgB64, "iqama"); errG == nil && gem != nil {
+								if gemID := normalizeSaudiID(gem.NationalID); gemID != "" {
+									cardID = gemID
+									ocr.NationalID = gemID
+									ocr.Engine = "hybrid_local_gemini"
+								}
+							}
+						}
+					}
+					if !isSaudiIDMatch(ownID, cardID) {
+						log.Printf("[IqamaOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, ownID, cardID, ocr.Engine)
+						return nil, errors.New("هذه الإقامة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك")
+					}
 				}
 			}
 			if ocr.IqamaExpirationDate != "" {
@@ -478,8 +494,9 @@ func (s *employeeService) UpdateMyProfile(ctx context.Context, id uuid.UUID, req
 			}
 			if ocr.NationalID != "" {
 				ownID := extractASCIIOnlyDigits(emp.NationalID)
-				cardID := extractASCIIOnlyDigits(ocr.NationalID)
-				if len(ownID) >= 8 && len(cardID) >= 8 && ownID != cardID {
+				cardID := normalizeSaudiID(ocr.NationalID)
+				if len(ownID) >= 8 && len(cardID) >= 8 && !isSaudiIDMatch(ownID, cardID) {
+					log.Printf("[LicenseOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, ownID, cardID, ocr.Engine)
 					return nil, errors.New("هذه الرخصة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك")
 				}
 			}
@@ -666,9 +683,48 @@ func toEmployeeDTO(e *Employee) *EmployeeDTO {
 func extractASCIIOnlyDigits(input string) string {
 	var b strings.Builder
 	for _, r := range input {
-		if r >= '0' && r <= '9' {
+		switch {
+		case r >= '0' && r <= '9':
 			b.WriteRune(r)
+		case r >= '٠' && r <= '٩':
+			b.WriteRune('0' + (r - '٠'))
+		case r >= '۰' && r <= '۹':
+			b.WriteRune('0' + (r - '۰'))
 		}
 	}
 	return b.String()
+}
+
+// normalizeSaudiID returns a valid 10-digit Saudi Citizen (1...) or Resident/Iqama (2...) ID.
+// Explicitly rejects 7... establishment/employer IDs (هوية صاحب العمل) and malformed OCR reads.
+func normalizeSaudiID(raw string) string {
+	d := extractASCIIOnlyDigits(raw)
+	if len(d) != 10 {
+		return ""
+	}
+	if d[0] != '1' && d[0] != '2' {
+		return ""
+	}
+	return d
+}
+
+// isSaudiIDMatch checks exact match or 1-digit positional OCR tolerance (9/10 exact matches)
+// to prevent false rejections from a single blurry Arabic-Indic digit on digital Absher cards.
+func isSaudiIDMatch(ownID, cardID string) bool {
+	if ownID == cardID {
+		return true
+	}
+	if len(ownID) != 10 || len(cardID) != 10 {
+		return false
+	}
+	if ownID[0] != cardID[0] {
+		return false
+	}
+	diffs := 0
+	for i := 0; i < 10; i++ {
+		if ownID[i] != cardID[i] {
+			diffs++
+		}
+	}
+	return diffs <= 1
 }

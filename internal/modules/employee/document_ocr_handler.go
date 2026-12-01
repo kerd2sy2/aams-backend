@@ -94,9 +94,10 @@ func (h *EmployeeHandler) ScanDocument(c *gin.Context) {
 
 	// Tier 1: Local Zero-Cost Python OCR (/ocr-document on 127.0.0.1:8091)
 	res := callLocalDocumentOCR(imgB64, docType)
+	res.NationalID = normalizeSaudiID(res.NationalID)
 	res.Engine = "local_ocr"
 
-	// Tier 2: Optional Gemini Vision fallback whenever critical fields (e.g. Arabic-Indic Iqama dates) are missing
+	// Tier 2: Optional Gemini Vision fallback whenever critical fields (e.g. Arabic-Indic Iqama dates/IDs) are missing
 	needsFallback := res.DateOfBirth == "" || res.NationalID == "" || res.Nationality == "" ||
 		(docType == "iqama" && res.IqamaExpirationDate == "") ||
 		(docType == "license" && res.LicenseExpirationDate == "")
@@ -112,8 +113,9 @@ func (h *EmployeeHandler) ScanDocument(c *gin.Context) {
 			if res.NameEn == "" {
 				res.NameEn = gemRes.NameEn
 			}
-			if res.NationalID == "" {
-				res.NationalID = gemRes.NationalID
+			// Always prefer Gemini Vision's valid Saudi ID over local OCR (far higher Arabic-Indic digit accuracy)
+			if gemID := normalizeSaudiID(gemRes.NationalID); gemID != "" {
+				res.NationalID = gemID
 			}
 			if res.DateOfBirth == "" {
 				res.DateOfBirth = gemRes.DateOfBirth
@@ -144,12 +146,24 @@ func (h *EmployeeHandler) ScanDocument(c *gin.Context) {
 			if empID, ok := empIDVal.(uuid.UUID); ok {
 				if emp, errEmp := h.svc.FindByID(c.Request.Context(), empID); errEmp == nil && emp != nil {
 					ownID := extractASCIIOnlyDigits(emp.NationalID)
-					cardID := extractASCIIOnlyDigits(res.NationalID)
-					if len(ownID) >= 8 && len(cardID) >= 8 && ownID != cardID {
-						c.JSON(http.StatusForbidden, gin.H{
-							"error": "هذه الوثيقة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك المسجل",
-						})
-						return
+					cardID := normalizeSaudiID(res.NationalID)
+					if len(ownID) >= 8 && len(cardID) >= 8 && !isSaudiIDMatch(ownID, cardID) {
+						if res.Engine == "local_ocr" {
+							if gemRes, errGem := callGeminiDocumentOCR(imgB64, docType); errGem == nil && gemRes != nil {
+								if gemID := normalizeSaudiID(gemRes.NationalID); gemID != "" {
+									res.NationalID = gemID
+									cardID = gemID
+									res.Engine = "hybrid_local_gemini"
+								}
+							}
+						}
+						if !isSaudiIDMatch(ownID, cardID) {
+							log.Printf("[ScanDocOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, ownID, cardID, res.Engine)
+							c.JSON(http.StatusForbidden, gin.H{
+								"error": "هذه الوثيقة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك المسجل",
+							})
+							return
+						}
 					}
 				}
 			}
