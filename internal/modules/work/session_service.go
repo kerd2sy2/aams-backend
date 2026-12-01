@@ -91,7 +91,7 @@ func (s *workService) UpdateWorkSession(ctx context.Context, sessionID uuid.UUID
 		session.EndKM = req.EndKM
 	}
 	if session.EndKM >= session.StartKM {
-		session.Distance = session.EndKM - session.StartKM
+		session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
 	}
 	if len(req.AppOrders) > 0 {
 		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
@@ -242,7 +242,7 @@ func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, re
 		session.ReviewVideoURL = *req.ReviewVideoURL
 	}
 	if session.EndKM >= session.StartKM {
-		session.Distance = session.EndKM - session.StartKM
+		session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
 	}
 
 	if err := s.repo.Update(ctx, session); err != nil {

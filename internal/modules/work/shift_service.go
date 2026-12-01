@@ -226,7 +226,7 @@ func (s *workService) EndWork(ctx context.Context, req EndWorkRequest, reviewerI
 	now := time.Now()
 	session.EndTime = &now
 	session.EndKM = req.EndKM
-	session.Distance = distance
+	session.Distance = session.PriorDistance + distance
 	session.OrdersCount = req.OrdersCount
 	session.FuelCost = req.FuelCost
 	session.Status = "COMPLETED"

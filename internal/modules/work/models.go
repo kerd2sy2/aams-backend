@@ -16,6 +16,8 @@ type WorkSession struct {
 	StartKM              float64        `gorm:"not null" json:"start_km"`
 	EndKM                float64        `gorm:"default:0" json:"end_km"`
 	Distance             float64        `gorm:"default:0" json:"distance"`
+	PriorDistance        float64        `gorm:"default:0" json:"prior_distance"`
+	VehicleSwapsJSON     string         `gorm:"type:text;default:''" json:"vehicle_swaps_json"`
 	OrdersCount          int            `gorm:"default:0" json:"orders_count"`
 	FuelCost             float64        `gorm:"default:0" json:"fuel_cost"`
 	ApplicationID        string         `gorm:"type:varchar(50)" json:"application_id"`

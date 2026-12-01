@@ -37,6 +37,7 @@ func NewModule(db *gorm.DB, storage StorageProvider, audit ...IAuditContract) *M
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/work/start", m.Handler.StartWork)
 	rg.POST("/work/end", m.Handler.EndWork)
+	rg.POST("/work/swap-vehicle", m.Handler.SwapVehicle)
 	rg.POST("/work/manual-entry", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR", "ACCOUNTANT"), m.Handler.SaveManualEntries)
 	rg.PUT("/work/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.UpdateWorkSession)
 	rg.PUT("/work/:id/review", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ReviewWorkSession)
@@ -57,5 +58,6 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	{
 		supervisorWork.POST("/start-shift", m.Handler.SupervisorStartShift)
 		supervisorWork.POST("/end-shift", m.Handler.SupervisorEndShift)
+		supervisorWork.POST("/swap-vehicle", m.Handler.SwapVehicle)
 	}
 }

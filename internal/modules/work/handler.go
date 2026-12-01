@@ -105,6 +105,55 @@ func (h *WorkHandler) EndWork(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
+func (h *WorkHandler) SwapVehicle(c *gin.Context) {
+	var req SwapVehicleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات تبديل الدباب غير صالحة"})
+		return
+	}
+
+	adminID, adminName := getAdminInfo(c)
+	isSupervisor := adminID != nil
+	role := strings.ToUpper(c.GetString("admin_role"))
+	var branchID *uuid.UUID
+	if bVal, exists := c.Get("branch_id"); exists && bVal != nil {
+		if bUUID, ok := bVal.(uuid.UUID); ok && bUUID != uuid.Nil {
+			branchID = &bUUID
+		}
+	}
+
+	// Strict Ownership: If caller is an employee/courier (not supervisor/admin), bind to verified token identity
+	if !isSupervisor {
+		if authEmpID, exists := c.Get("employee_id"); exists {
+			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
+				req.EmployeeID = aUUID.String()
+			}
+		}
+	}
+
+	actorName := adminName
+	if actorName == "" {
+		actorName = "المندوب"
+	}
+
+	session, err := h.svc.SwapVehicle(c.Request.Context(), req, actorName, role, branchID, isSupervisor)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if h.audit != nil && isSupervisor {
+		_ = h.audit.LogAction(c.Request.Context(), actorName, "SWAP_VEHICLE",
+			fmt.Sprintf("تبديل دباب المندوب %s إلى %s (نهاية القديم: %.0f، بداية الجديد: %.0f)", req.EmployeeID, session.MotorcycleNumber, req.OldEndKM, session.StartKM),
+			c.ClientIP(), branchID)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "تم تغيير الدباب بنجاح مع استمرار الوردية",
+		"data":    session,
+	})
+}
+
 func (h *WorkHandler) UpdateWorkSession(c *gin.Context) {
 	idStr := c.Param("id")
 	sessionID, err := uuid.Parse(idStr)
