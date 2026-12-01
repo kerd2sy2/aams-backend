@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -117,6 +117,12 @@ func (s *workService) UpdateWorkSession(ctx context.Context, sessionID uuid.UUID
 	if req.ApplicationType != "" {
 		session.ApplicationType = req.ApplicationType
 	}
+	if plate := strings.TrimSpace(req.MotorcycleNumber); plate != "" {
+		session.MotorcycleNumber = plate
+	}
+	if vt := strings.TrimSpace(req.VehicleType); vt != "" {
+		session.VehicleType = vt
+	}
 	if req.Notes != "" {
 		session.Notes = req.Notes
 	}
@@ -216,6 +222,22 @@ func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, re
 			_ = s.empProvider.UpdateEmployeeOnStartWork(ctx, *session.EmployeeID, *req.ApplicationID, "", "")
 		}
 	}
+	bikeChanged := false
+	if req.MotorcycleNumber != nil {
+		if plate := strings.TrimSpace(*req.MotorcycleNumber); plate != "" && plate != session.MotorcycleNumber {
+			session.MotorcycleNumber = plate
+			session.IsEditedBySupervisor = true
+			if reviewerName != "" {
+				session.EditedByName = reviewerName
+			}
+			bikeChanged = true
+		}
+	}
+	if req.VehicleType != nil {
+		if vt := strings.TrimSpace(*req.VehicleType); vt != "" {
+			session.VehicleType = vt
+		}
+	}
 	if req.ReviewVideoURL != nil && *req.ReviewVideoURL != "" {
 		session.ReviewVideoURL = *req.ReviewVideoURL
 	}
@@ -238,8 +260,8 @@ func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, re
 		if s.empProvider != nil {
 			_ = s.empProvider.SendShiftApprovalNotification(ctx, *session.EmployeeID, session.ID, session.OrdersCount, session.FuelCost, reviewerName)
 		}
-	} else if wasReviewed && session.IsReviewed && req.EndKM != nil && s.vehicleProvider != nil && session.MotorcycleNumber != "" {
-		// If supervisor corrected EndKM on an already-reviewed shift, sync the corrected odometer to the vehicle
+	} else if wasReviewed && session.IsReviewed && (req.EndKM != nil || bikeChanged) && s.vehicleProvider != nil && session.MotorcycleNumber != "" {
+		// If supervisor corrected EndKM or Vehicle on an already-reviewed shift, sync the odometer to the corrected vehicle
 		_ = s.vehicleProvider.UpdateVehicleKM(ctx, session.MotorcycleNumber, session.EndKM)
 	}
 
