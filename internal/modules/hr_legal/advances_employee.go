@@ -544,6 +544,9 @@ func (h *HRLegalHandler) DisburseAdvance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
+		return
+	}
 	var supID uuid.UUID
 	if v, ok := c.Get("admin_id"); ok {
 		if u, ok := v.(uuid.UUID); ok {

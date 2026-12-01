@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"delivery-backend/internal/domain"
@@ -107,7 +108,10 @@ func ResolveAuthContext(ctx context.Context, adminRepo repository.AdminRepositor
 
 	exec := isExecutiveRole(role) || (admin.RoleObj != nil && isExecutiveRole(admin.RoleObj.Name))
 	var branch *uuid.UUID
-	if !exec && admin.BranchID != nil && *admin.BranchID != uuid.Nil {
+	if !exec {
+		if admin.BranchID == nil || *admin.BranchID == uuid.Nil {
+			return nil, errors.New("branch scope required for non-executive MCP access")
+		}
 		b := *admin.BranchID
 		branch = &b
 	}

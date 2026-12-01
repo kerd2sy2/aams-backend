@@ -70,8 +70,8 @@ func isAllowedGoogleAudience(aud string) bool {
 		raw = strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
 	}
 	if raw == "" {
-		// No explicit client ID configured; rely on Google signature + verified email + registered admin binding.
-		return true
+		// Fail closed: require explicit GOOGLE_CLIENT_ID or GOOGLE_CLIENT_IDS configuration
+		return false
 	}
 	for _, part := range strings.Split(raw, ",") {
 		if strings.TrimSpace(part) == aud && aud != "" {

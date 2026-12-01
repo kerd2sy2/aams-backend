@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"delivery-backend/internal/modules/work"
 	"delivery-backend/internal/repository"
@@ -76,6 +77,13 @@ func (h *Handler) authenticateRequest(c *gin.Context) (*AuthContext, bool) {
 	if err != nil || authCtx == nil {
 		h.sendUnauthorized(c, "Admin/Supervisor account required for MCP access")
 		return nil, false
+	}
+
+	if authCtx.Admin != nil && authCtx.Admin.PasswordChangedAt != nil && !authCtx.Admin.PasswordChangedAt.IsZero() {
+		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(authCtx.Admin.PasswordChangedAt.Add(-2*time.Second)) {
+			h.sendUnauthorized(c, "Token revoked by password change")
+			return nil, false
+		}
 	}
 
 	return authCtx, true

@@ -406,14 +406,17 @@ func (s *workService) saveLearnedSampleAsync(rawText, digits, enLetters, arLette
 			if idx := strings.Index(cleanB64, ","); idx != -1 {
 				cleanB64 = cleanB64[idx+1:]
 			}
-			if imgBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cleanB64)); err == nil && len(imgBytes) > 500 {
-				folderName := fmt.Sprintf("%s_%s", digits, enLetters)
-				dir := filepath.Join("/opt/aams-backend/uploads/plate_dataset", folderName)
-				if mkErr := os.MkdirAll(dir, 0755); mkErr == nil {
-					fileName := fmt.Sprintf("%d_%s.jpg", time.Now().UnixMilli(), uuid.NewString()[:8])
-					fullPath := filepath.Join(dir, fileName)
-					if wErr := os.WriteFile(fullPath, imgBytes, 0644); wErr == nil {
-						savedPath = fullPath
+			if imgBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cleanB64)); err == nil && len(imgBytes) > 500 && len(imgBytes) <= 5*1024*1024 {
+				mimeType := http.DetectContentType(imgBytes)
+				if mimeType == "image/jpeg" || mimeType == "image/png" || mimeType == "image/webp" {
+					folderName := fmt.Sprintf("%s_%s", digits, enLetters)
+					dir := filepath.Join("/opt/aams-backend/uploads/plate_dataset", folderName)
+					if mkErr := os.MkdirAll(dir, 0750); mkErr == nil {
+						fileName := fmt.Sprintf("%d_%s.jpg", time.Now().UnixMilli(), uuid.NewString()[:8])
+						fullPath := filepath.Join(dir, fileName)
+						if wErr := os.WriteFile(fullPath, imgBytes, 0600); wErr == nil {
+							savedPath = fullPath
+						}
 					}
 				}
 			}

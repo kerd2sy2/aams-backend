@@ -301,13 +301,20 @@ Return ONLY valid JSON with these exact keys (all dates in Gregorian YYYY-MM-DD 
 	}
 
 	b, _ := json.Marshal(reqBody)
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=%s", apiKey)
+	geminiURL := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
 	client := &http.Client{Timeout: 15 * time.Second}
 
 	var resp *http.Response
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
-		resp, err = client.Post(url, "application/json", bytes.NewReader(b))
+		httpReq, reqErr := http.NewRequest(http.MethodPost, geminiURL, bytes.NewReader(b))
+		if reqErr != nil {
+			err = reqErr
+			break
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("x-goog-api-key", apiKey)
+		resp, err = client.Do(httpReq)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			break
 		}

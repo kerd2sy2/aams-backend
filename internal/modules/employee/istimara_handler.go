@@ -58,10 +58,8 @@ func (h *EmployeeHandler) UploadMyVehicleRegistration(c *gin.Context) {
 		return
 	}
 
-	expectedPlate := strings.TrimSpace(req.MotorcycleNumber)
-	if expectedPlate == "" {
-		expectedPlate = strings.TrimSpace(emp.MotorcycleNumber)
-	}
+	// Always derive expected plate from the authenticated employee's assigned vehicle (never trust client override)
+	expectedPlate := strings.TrimSpace(emp.MotorcycleNumber)
 	expectedDigits := normalizePlateDigits(expectedPlate)
 	if expectedDigits == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "لا يوجد دباب مربوط بحسابك حالياً"})
@@ -135,9 +133,18 @@ Return ONLY valid JSON:
 			},
 		}
 		b, _ := json.Marshal(reqBody)
-		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=%s", apiKey)
+		geminiURL := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
 		client := &http.Client{Timeout: 12 * time.Second}
-		resp, err := client.Post(url, "application/json", bytes.NewReader(b))
+		httpReq, reqErr := http.NewRequest(http.MethodPost, geminiURL, bytes.NewReader(b))
+		var resp *http.Response
+		var err error
+		if reqErr == nil {
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("x-goog-api-key", apiKey)
+			resp, err = client.Do(httpReq)
+		} else {
+			err = reqErr
+		}
 		if err == nil {
 			defer resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

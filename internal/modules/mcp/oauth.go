@@ -171,8 +171,7 @@ func (h *Handler) HandleDynamicClientRegistration(c *gin.Context) {
 		return
 	}
 	for _, ruri := range req.RedirectURIs {
-		u, err := url.Parse(ruri)
-		if err != nil || (u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1") {
+		if !h.isAllowedRedirectURI("", ruri) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_redirect_uri"})
 			return
 		}
@@ -254,13 +253,8 @@ func (h *Handler) HandleAuthorizePOST(c *gin.Context) {
 	}
 
 	admin, err := h.findAdminByLogin(c.Request.Context(), login)
-	if err != nil || admin == nil {
-		renderAuthorizeForm(c, http.StatusUnauthorized, "بيانات الدخول غير صحيحة أو الحساب غير مصرح له بربط MCP (متاح لحسابات الإدارة والمشرفين فقط)", clientID, redirectURI, state, codeChallenge, codeChallengeMethod, scope)
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(admin.Password)), []byte(password)); err != nil {
-		renderAuthorizeForm(c, http.StatusUnauthorized, "كلمة المرور غير صحيحة", clientID, redirectURI, state, codeChallenge, codeChallengeMethod, scope)
+	if err != nil || admin == nil || bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(admin.Password)), []byte(password)) != nil {
+		renderAuthorizeForm(c, http.StatusUnauthorized, "بيانات الدخول غير صحيحة", clientID, redirectURI, state, codeChallenge, codeChallengeMethod, scope)
 		return
 	}
 
@@ -342,7 +336,7 @@ func (h *Handler) exchangeAuthCode(c *gin.Context, code, redirectURI, codeVerifi
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "authorization code expired or invalid"})
 		return
 	}
-	if redirectURI != "" && entry.RedirectURI != strings.TrimSpace(redirectURI) {
+	if strings.TrimSpace(redirectURI) == "" || entry.RedirectURI != strings.TrimSpace(redirectURI) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "redirect_uri mismatch"})
 		return
 	}
@@ -399,6 +393,12 @@ func (h *Handler) exchangeRefreshToken(c *gin.Context, refreshToken string) {
 	if err != nil || admin == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_grant"})
 		return
+	}
+	if admin.PasswordChangedAt != nil && !admin.PasswordChangedAt.IsZero() {
+		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_grant"})
+			return
+		}
 	}
 
 	newAccess, newRefresh, err := jwt.GenerateTokens(admin.ID, admin.Email, admin.Name, admin.Role, admin.BranchID, h.cfg.JWTSecret, h.cfg.JWTRefreshSecret)
