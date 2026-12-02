@@ -23,6 +23,7 @@ import (
 	"delivery-backend/internal/modules/maintenance"
 	"delivery-backend/internal/modules/mcp"
 	"delivery-backend/internal/modules/operation_video"
+	"delivery-backend/internal/modules/rewards"
 	"delivery-backend/internal/modules/system"
 	"delivery-backend/internal/modules/target"
 	"delivery-backend/internal/modules/ticket"
@@ -102,6 +103,7 @@ func main() {
 	targetModule := target.NewModule(db)
 	employeeModule := employee.NewModule(db, storageService)
 	operationVideoModule := operation_video.NewModule(db, "./uploads")
+	rewardsModule := rewards.NewModule(db)
 	mcpModule := mcp.NewModule(db, cfg, adminRepo, auditService, workModule.Service)
 
 	startOperationVideoCleanupWorker(operationVideoModule.Service, "./uploads")
@@ -176,6 +178,7 @@ func main() {
 		targetModule.RegisterRoutes(isolatedModuleGroup(protected, "target", 30*time.Second))
 		systemModule.RegisterRoutes(isolatedModuleGroup(protected, "system", 15*time.Second))
 		operationVideoModule.RegisterRoutes(isolatedModuleGroup(protected, "operation_video", 45*time.Second))
+		rewardsModule.RegisterRoutes(isolatedModuleGroup(protected, "rewards", 20*time.Second))
 	}
 
 	srv := &http.Server{

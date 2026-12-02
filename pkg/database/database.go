@@ -77,6 +77,7 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		&domain.TargetAlert{},
 		&domain.TargetSetting{},
 		&domain.OperationVideo{},
+		&domain.ScratchReward{},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("auto migration failed: %w", err)
@@ -114,6 +115,7 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_expires_at ON operation_videos (expires_at) WHERE is_deleted = false")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_employee_name ON operation_videos (employee_name)")
 		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_order_number ON operation_videos (order_number)")
+		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_scratch_rewards_emp_status ON scratch_rewards (employee_id, status) WHERE deleted_at IS NULL")
 		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by char(36)")
 		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by char(36)")
 		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by_name varchar(100)")
