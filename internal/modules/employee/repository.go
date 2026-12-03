@@ -61,6 +61,13 @@ func (r *gormEmployeeRepository) FindByID(ctx context.Context, id uuid.UUID) (*E
 		if fallbackErr := r.db.WithContext(ctx).First(&emp, "id = ?", id).Error; fallbackErr == nil {
 			return &emp, nil
 		}
+		// Fallback to Unscoped so archived/soft-deleted employees' profiles & orders remain fully viewable
+		if unscopedErr := r.db.WithContext(ctx).Unscoped().Preload("RoleObj").Preload("Branch").First(&emp, "id = ?", id).Error; unscopedErr == nil {
+			return &emp, nil
+		}
+		if unscopedPlainErr := r.db.WithContext(ctx).Unscoped().First(&emp, "id = ?", id).Error; unscopedPlainErr == nil {
+			return &emp, nil
+		}
 		return nil, err
 	}
 	return &emp, nil

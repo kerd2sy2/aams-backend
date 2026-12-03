@@ -360,7 +360,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 func (r *gormSystemRepository) GetReports(ctx context.Context, filter ReportFilter) ([]map[string]interface{}, int64, error) {
 	var total int64
 	query := r.db.WithContext(ctx).Table("work_sessions").
-		Select("work_sessions.*, employees.name as employee_name, employees.national_id, employees.key_number, branches.name as branch_name").
+		Select("work_sessions.*, employees.name as employee_name, employees.national_id, employees.key_number, employees.phone as employee_phone, employees.personal_image as employee_image, (employees.deleted_at IS NOT NULL) as employee_archived, branches.name as branch_name").
 		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("work_sessions.deleted_at IS NULL")

@@ -152,7 +152,7 @@ func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID)
 	err := f.db.WithContext(ctx).Table("employees").
 		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
-		Where("employees.id = ? AND employees.deleted_at IS NULL", id).
+		Where("employees.id = ?", id).
 		First(&r).Error
 	if err != nil {
 		return nil, err

@@ -150,8 +150,10 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		recordMap[existingRecords[i].EmployeeID] = &existingRecords[i]
 	}
 
+	seenEmp := make(map[uuid.UUID]bool, len(emps))
 	result := make([]AttendanceInfo, 0, len(emps))
 	for _, emp := range emps {
+		seenEmp[emp.ID] = true
 		info := AttendanceInfo{
 			EmployeeID:   emp.ID,
 			EmployeeName: emp.Name,
@@ -185,6 +187,44 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 			info.Status = "present"
 		}
 
+		result = append(result, info)
+	}
+
+	// Also preserve archived/soft-deleted drivers who had a work session on this date
+	for empID, act := range activityMap {
+		if seenEmp[empID] || act == nil {
+			continue
+		}
+		emp, empErr := s.employeeFinder.FindEmployeeByID(ctx, empID)
+		if empErr != nil || emp == nil {
+			continue
+		}
+		if branchID != nil && *branchID != uuid.Nil && (emp.BranchID == nil || *emp.BranchID != *branchID) {
+			continue
+		}
+		sid := act.SessionID
+		st := act.StartTime
+		info := AttendanceInfo{
+			EmployeeID:     emp.ID,
+			EmployeeName:   emp.Name,
+			KeyNumber:      emp.KeyNumber,
+			NationalID:     emp.NationalID,
+			BranchName:     emp.BranchName,
+			VehicleType:    emp.VehicleType,
+			Status:         "present",
+			HasWorkSession: true,
+			IsManualEntry:  act.IsManualEntry,
+			OrdersCount:    act.OrdersCount,
+			SessionID:      &sid,
+			StartTime:      &st,
+			EndTime:        act.EndTime,
+			SessionStatus:  act.SessionStatus,
+		}
+		if rec, ok := recordMap[empID]; ok {
+			info.Status = rec.Status
+			info.Note = rec.Note
+			info.IsManualStatus = true
+		}
 		result = append(result, info)
 	}
 
