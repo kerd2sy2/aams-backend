@@ -174,6 +174,7 @@ type ManualDailyEntryItem struct {
 	FuelCost        float64 `json:"fuel_cost" binding:"gte=0"`
 	StartKM         float64 `json:"start_km" binding:"gte=0"`
 	EndKM           float64 `json:"end_km" binding:"gte=0"`
+	ApplicationID   string  `json:"application_id"`
 	ApplicationType string  `json:"application_type"`
 	Notes           string  `json:"notes"`
 }

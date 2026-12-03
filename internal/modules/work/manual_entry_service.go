@@ -55,9 +55,15 @@ func (s *workService) SaveManualEntries(
 				endKM = distance
 			}
 
-			appType := strings.TrimSpace(item.ApplicationType)
-			if appType == "" {
-				appType = emp.ApplicationType
+			explicitAppID := strings.TrimSpace(item.ApplicationID)
+			explicitAppType := strings.TrimSpace(item.ApplicationType)
+			defaultAppID := explicitAppID
+			if defaultAppID == "" {
+				defaultAppID = emp.ApplicationID
+			}
+			defaultAppType := explicitAppType
+			if defaultAppType == "" {
+				defaultAppType = emp.ApplicationType
 			}
 
 			noteText := strings.TrimSpace(item.Notes)
@@ -96,8 +102,12 @@ func (s *workService) SaveManualEntries(
 				if endKM > 0 {
 					existing.EndKM = endKM
 				}
-				if appType != "" {
-					existing.ApplicationType = appType
+				// Only update identifier/app on an existing session if explicitly provided for this row
+				if explicitAppID != "" {
+					existing.ApplicationID = explicitAppID
+				}
+				if explicitAppType != "" {
+					existing.ApplicationType = explicitAppType
 				}
 				existing.Notes = noteText
 				existing.IsReviewed = true
@@ -150,8 +160,15 @@ func (s *workService) SaveManualEntries(
 				if endKM > 0 {
 					sameDayActive.EndKM = endKM
 				}
-				if appType != "" {
-					sameDayActive.ApplicationType = appType
+				if explicitAppID != "" {
+					sameDayActive.ApplicationID = explicitAppID
+				} else if sameDayActive.ApplicationID == "" {
+					sameDayActive.ApplicationID = defaultAppID
+				}
+				if explicitAppType != "" {
+					sameDayActive.ApplicationType = explicitAppType
+				} else if sameDayActive.ApplicationType == "" {
+					sameDayActive.ApplicationType = defaultAppType
 				}
 				sameDayActive.Status = "COMPLETED"
 				sameDayActive.IsReviewed = true
@@ -181,8 +198,8 @@ func (s *workService) SaveManualEntries(
 					Distance:             distance,
 					OrdersCount:          item.OrdersCount,
 					FuelCost:             item.FuelCost,
-					ApplicationID:        emp.ApplicationID,
-					ApplicationType:      appType,
+					ApplicationID:        defaultAppID,
+					ApplicationType:      defaultAppType,
 					VehicleType:          emp.VehicleType,
 					MotorcycleNumber:     emp.MotorcycleNumber,
 					Status:               "COMPLETED",
