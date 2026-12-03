@@ -8,12 +8,14 @@ import (
 )
 
 type CreateItemRequest struct {
-	Name     string `json:"name" binding:"required"`
-	Type     string `json:"type" binding:"required"` // "oil" or "spare_part"
-	Unit     string `json:"unit"`
-	Barcode  string `json:"barcode"`
-	MinAlert int    `json:"min_alert"`
-	Notes    string `json:"notes"`
+	Name     string     `json:"name" binding:"required"`
+	Type     string     `json:"type" binding:"required"` // "oil" or "spare_part"
+	Unit     string     `json:"unit"`
+	Barcode  string     `json:"barcode"`
+	Quantity int        `json:"quantity"`
+	MinAlert int        `json:"min_alert"`
+	Notes    string     `json:"notes"`
+	BranchID *uuid.UUID `json:"branch_id"`
 }
 
 type UpdateItemRequest struct {

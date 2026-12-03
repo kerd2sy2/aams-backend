@@ -84,7 +84,8 @@ func (h *InventoryHandler) CreateItem(c *gin.Context) {
 		return
 	}
 
-	item, err := h.invService.CreateItem(c.Request.Context(), req)
+	branchID := extractBranchID(c)
+	item, err := h.invService.CreateItem(c.Request.Context(), req, branchID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -205,7 +206,7 @@ func (h *InventoryHandler) GetTransactions(c *gin.Context) {
 		page = 1
 	}
 
-	txs, total, err := h.invService.GetTransactions(c.Request.Context(), filter.ItemID, branchID, page, limit)
+	txs, total, err := h.invService.GetTransactions(c.Request.Context(), filter.ItemID, branchID, filter.Type, page, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في جلب الحركات: " + err.Error()})
 		return
@@ -217,6 +218,19 @@ func (h *InventoryHandler) GetTransactions(c *gin.Context) {
 		"page":  page,
 		"limit": limit,
 	})
+}
+
+func (h *InventoryHandler) DeleteTransaction(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الحركة غير صالح"})
+		return
+	}
+	if err := h.invService.DeleteTransaction(c.Request.Context(), id); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "تم حذف الحركة وتحديث الرصيد بنجاح"})
 }
 
 func (h *InventoryHandler) DeleteAllTransactions(c *gin.Context) {

@@ -44,6 +44,7 @@ type InventoryTransaction struct {
 	Quantity   int            `gorm:"not null" json:"quantity"`
 	EmployeeID *uuid.UUID     `gorm:"type:char(36);index" json:"employee_id"` // who received the item
 	BranchID   *uuid.UUID     `gorm:"type:char(36);index" json:"branch_id"`
+	InvoiceID  *uuid.UUID     `gorm:"type:char(36);index" json:"invoice_id,omitempty"`
 	Notes      string         `gorm:"type:text" json:"notes"`
 	CreatedAt  time.Time      `json:"created_at"`
 }

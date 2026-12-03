@@ -22,8 +22,11 @@ type InventoryRepository interface {
 	FindOilItemsWithStock(ctx context.Context, branchID *uuid.UUID) ([]InventoryItem, error)
 
 	CreateTransaction(ctx context.Context, tx *InventoryTransaction) error
-	FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, page, limit int) ([]InventoryTransaction, int64, error)
+	FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, txType string, page, limit int) ([]InventoryTransaction, int64, error)
+	DeleteTransaction(ctx context.Context, id uuid.UUID) error
 	DeleteAllTransactions(ctx context.Context) error
+	HasRecentOilDispense(ctx context.Context, plateNumber string, window time.Duration) (bool, error)
+	WithTransaction(ctx context.Context, fn func(repo InventoryRepository) error) error
 
 	CreatePurchaseInvoice(ctx context.Context, invoice *PurchaseInvoice, stockTxs []*InventoryTransaction) error
 	FindPurchaseInvoices(ctx context.Context, branchID *uuid.UUID, search string, page, limit int) ([]PurchaseInvoice, int64, error)
@@ -152,8 +155,8 @@ func (r *gormInventoryRepository) GetItemStock(ctx context.Context, itemID uuid.
 
 func (r *gormInventoryRepository) FindOilItemsWithStock(ctx context.Context, branchID *uuid.UUID) ([]InventoryItem, error) {
 	var oilItems []InventoryItem
-	cond := "type = ? OR LOWER(type) = 'oil' OR name " + r.likeOp() + " ?"
-	if err := r.db.WithContext(ctx).Where(cond, "oil", "%زيت%").Find(&oilItems).Error; err != nil {
+	// Only true oil items (never match spare parts like "فلتر زيت" by name substring)
+	if err := r.db.WithContext(ctx).Where("LOWER(type) = ?", "oil").Find(&oilItems).Error; err != nil {
 		return nil, err
 	}
 
@@ -171,11 +174,32 @@ func (r *gormInventoryRepository) FindOilItemsWithStock(ctx context.Context, bra
 	return result, nil
 }
 
+func (r *gormInventoryRepository) WithTransaction(ctx context.Context, fn func(repo InventoryRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&gormInventoryRepository{db: tx})
+	})
+}
+
+func (r *gormInventoryRepository) HasRecentOilDispense(ctx context.Context, plateNumber string, window time.Duration) (bool, error) {
+	clean := strings.TrimSpace(plateNumber)
+	if clean == "" {
+		return false, nil
+	}
+	cutoff := time.Now().Add(-window)
+	var count int64
+	like := r.likeOp()
+	err := r.db.WithContext(ctx).
+		Model(&InventoryTransaction{}).
+		Where("type = ? AND created_at >= ? AND notes "+like+" ?", "out", cutoff, "%"+clean+"%").
+		Count(&count).Error
+	return count > 0, err
+}
+
 func (r *gormInventoryRepository) CreateTransaction(ctx context.Context, tx *InventoryTransaction) error {
 	return r.db.WithContext(ctx).Create(tx).Error
 }
 
-func (r *gormInventoryRepository) FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, page, limit int) ([]InventoryTransaction, int64, error) {
+func (r *gormInventoryRepository) FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, txType string, page, limit int) ([]InventoryTransaction, int64, error) {
 	var txs []InventoryTransaction
 	var total int64
 
@@ -186,6 +210,9 @@ func (r *gormInventoryRepository) FindTransactions(ctx context.Context, itemID *
 	if branchID != nil {
 		query = query.Where("branch_id = ?", *branchID)
 	}
+	if txType == "in" || txType == "out" {
+		query = query.Where("type = ?", txType)
+	}
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -193,6 +220,17 @@ func (r *gormInventoryRepository) FindTransactions(ctx context.Context, itemID *
 	offset := (page - 1) * limit
 	err := query.Order("created_at DESC").Offset(offset).Limit(limit).Find(&txs).Error
 	return txs, total, err
+}
+
+func (r *gormInventoryRepository) DeleteTransaction(ctx context.Context, id uuid.UUID) error {
+	res := r.db.WithContext(ctx).Delete(&InventoryTransaction{}, "id = ?", id)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("الحركة غير موجودة")
+	}
+	return nil
 }
 
 func (r *gormInventoryRepository) DeleteAllTransactions(ctx context.Context) error {
@@ -245,7 +283,28 @@ func (r *gormInventoryRepository) FindPurchaseInvoiceByID(ctx context.Context, i
 }
 
 func (r *gormInventoryRepository) DeletePurchaseInvoice(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Delete(&PurchaseInvoice{}, "id = ?", id).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var invoice PurchaseInvoice
+		if err := tx.First(&invoice, "id = ?", id).Error; err != nil {
+			return errors.New("الفاتورة غير موجودة")
+		}
+
+		// Reverse stock-in transactions linked by invoice_id
+		delByID := tx.Where("invoice_id = ?", id).Delete(&InventoryTransaction{})
+		if delByID.Error != nil {
+			return delByID.Error
+		}
+
+		// Legacy fallback: for invoices created before invoice_id column existed
+		if delByID.RowsAffected == 0 && strings.TrimSpace(invoice.InvoiceNumber) != "" {
+			legacyNote := "وارد فاتورة مشتريات رقم " + strings.TrimSpace(invoice.InvoiceNumber)
+			if err := tx.Where("type = ? AND notes = ?", "in", legacyNote).Delete(&InventoryTransaction{}).Error; err != nil {
+				return err
+			}
+		}
+
+		return tx.Delete(&PurchaseInvoice{}, "id = ?", id).Error
+	})
 }
 
 func extractDigitsFromPlate(plate string) string {

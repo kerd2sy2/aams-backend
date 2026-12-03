@@ -40,6 +40,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 		inv.POST("/remove-stock", m.Handler.RemoveStock)
 		inv.POST("/dispense-oil", m.Handler.DispenseOil)
 		inv.GET("/transactions", m.Handler.GetTransactions)
+		inv.DELETE("/transactions/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN"), m.Handler.DeleteTransaction)
 		inv.DELETE("/transactions", middleware.RequireRoles("SUPER_ADMIN"), m.Handler.DeleteAllTransactions)
 		inv.GET("/purchases", m.Handler.GetPurchaseInvoices)
 		inv.GET("/purchases/:id", m.Handler.GetPurchaseInvoiceByID)
