@@ -217,7 +217,7 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 	if req.Shift != "" {
 		emp.Shift = req.Shift
 	}
-	if ws := strings.ToUpper(strings.TrimSpace(req.WorkStatus)); ws == "ACTIVE" || ws == "SICK_LEAVE" || ws == "DOC_ISSUE" {
+	if ws := strings.ToUpper(strings.TrimSpace(req.WorkStatus)); ws == "ACTIVE" || ws == "SICK_LEAVE" || ws == "DOC_ISSUE" || ws == "ABSCONDED_RESIGNED" {
 		emp.WorkStatus = ws
 	}
 	if req.ClearBranch {
@@ -328,7 +328,7 @@ func (s *employeeService) SetPhone(ctx context.Context, id uuid.UUID, phone stri
 
 func (s *employeeService) SetWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error {
 	ws := strings.ToUpper(strings.TrimSpace(workStatus))
-	if ws != "ACTIVE" && ws != "SICK_LEAVE" && ws != "DOC_ISSUE" {
+	if ws != "ACTIVE" && ws != "SICK_LEAVE" && ws != "DOC_ISSUE" && ws != "ABSCONDED_RESIGNED" {
 		return errors.New("حالة الموظف غير صالحة")
 	}
 	return s.repo.UpdateWorkStatus(ctx, id, ws)
