@@ -40,6 +40,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/work/swap-vehicle", m.Handler.SwapVehicle)
 	rg.POST("/work/manual-entry", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR", "ACCOUNTANT"), m.Handler.SaveManualEntries)
 	rg.PUT("/work/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.UpdateWorkSession)
+	rg.DELETE("/work/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.DeleteWorkSession)
 	rg.PUT("/work/:id/review", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ReviewWorkSession)
 	rg.PUT("/work/sessions/:id/review", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ReviewWorkSession)
 	rg.GET("/work/sessions/:id", m.Handler.GetSessionByID)

@@ -372,6 +372,7 @@ func (r *gormTargetRepository) UpdateIdentifier(ctx context.Context, ident *Iden
 			"name":           ident.Name,
 			"app_name":       ident.AppName,
 			"code":           ident.Code,
+			"image_url":      ident.ImageURL,
 			"monthly_target": ident.MonthlyTarget,
 			"daily_target":   ident.DailyTarget,
 			"is_active":      ident.IsActive,

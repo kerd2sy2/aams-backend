@@ -132,6 +132,8 @@ func (h *TargetHandler) CreateIdentifier(c *gin.Context) {
 		Name          string `json:"name" binding:"required"`
 		AppName       string `json:"app_name"`
 		Code          string `json:"code"`
+		ImageURL      string `json:"image_url"`
+		Avatar        string `json:"avatar"`
 		MonthlyTarget int    `json:"monthly_target"`
 		DailyTarget   int    `json:"daily_target"`
 	}
@@ -140,7 +142,12 @@ func (h *TargetHandler) CreateIdentifier(c *gin.Context) {
 		return
 	}
 
-	ident, err := h.targetService.CreateIdentifier(c.Request.Context(), body.Name, body.AppName, body.Code, body.MonthlyTarget, body.DailyTarget)
+	img := strings.TrimSpace(body.ImageURL)
+	if img == "" {
+		img = strings.TrimSpace(body.Avatar)
+	}
+
+	ident, err := h.targetService.CreateIdentifier(c.Request.Context(), body.Name, body.AppName, body.Code, body.MonthlyTarget, body.DailyTarget, img)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -163,6 +170,8 @@ func (h *TargetHandler) UpdateIdentifier(c *gin.Context) {
 		AppName       string  `json:"app_name"`
 		Code          string  `json:"code"`
 		NinjaID       string  `json:"ninja_id"`
+		ImageURL      string  `json:"image_url"`
+		Avatar        string  `json:"avatar"`
 		MonthlyTarget int     `json:"monthly_target"`
 		DailyTarget   int     `json:"daily_target"`
 		IsActive      *bool   `json:"is_active"`
@@ -205,7 +214,12 @@ func (h *TargetHandler) UpdateIdentifier(c *gin.Context) {
 		}
 	}
 
-	_ = h.targetService.UpdateIdentifierByIDOrCode(c.Request.Context(), idStr, name, body.AppName, code, body.MonthlyTarget, body.DailyTarget, isActive, accountStatus)
+	img := strings.TrimSpace(body.ImageURL)
+	if img == "" {
+		img = strings.TrimSpace(body.Avatar)
+	}
+
+	_ = h.targetService.UpdateIdentifierByIDOrCode(c.Request.Context(), idStr, name, body.AppName, code, body.MonthlyTarget, body.DailyTarget, isActive, accountStatus, img)
 
 	if body.EmployeeID != nil {
 		_ = h.targetService.LinkEmployeeToIdentifier(c.Request.Context(), idStr, body.EmployeeID)

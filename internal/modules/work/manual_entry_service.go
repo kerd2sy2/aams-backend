@@ -65,6 +65,14 @@ func (s *workService) SaveManualEntries(
 				noteText = "إدخال يدوي من لوحة التحكم"
 			}
 
+			// Check if the employee has an ACTIVE session on this same Riyadh date so we never leave an orphaned ACTIVE row
+			var sameDayActive *WorkSession
+			if activeSess, actErr := txRepo.FindActiveSessionByEmployeeID(ctx, empUUID); actErr == nil && activeSess != nil {
+				if activeSess.StartTime.In(riyadh).Format("2006-01-02") == dateStr {
+					sameDayActive = activeSess
+				}
+			}
+
 			existingList, _ := txRepo.FindCompletedSessionsByEmployeeAndDate(ctx, empUUID, dateStr)
 			if len(existingList) > 0 {
 				existing := &existingList[0]
@@ -104,12 +112,17 @@ func (s *workService) SaveManualEntries(
 					return err
 				}
 
-				// Soft-delete any extra duplicate sessions on the same Riyadh date so the day has a single authoritative record
+				// Soft-delete any extra duplicate completed sessions or orphaned active session on the same Riyadh date
+				var dupIDs []uuid.UUID
 				if len(existingList) > 1 {
-					dupIDs := make([]uuid.UUID, 0, len(existingList)-1)
 					for _, dup := range existingList[1:] {
 						dupIDs = append(dupIDs, dup.ID)
 					}
+				}
+				if sameDayActive != nil {
+					dupIDs = append(dupIDs, sameDayActive.ID)
+				}
+				if len(dupIDs) > 0 {
 					if err := txRepo.SoftDeleteByIDs(ctx, dupIDs); err != nil {
 						return err
 					}
@@ -118,12 +131,45 @@ func (s *workService) SaveManualEntries(
 				if s.empProvider != nil {
 					deltaDist := distance - prevReviewedDist
 					deltaOrders := item.OrdersCount - prevReviewedOrders
-					if deltaDist != 0 || deltaOrders != 0 {
+					if deltaDist != 0 || deltaOrders != 0 || sameDayActive != nil {
 						_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, deltaDist, deltaOrders)
 					}
 				}
 
 				savedSessions = append(savedSessions, *existing)
+			} else if sameDayActive != nil {
+				// Convert the same-day ACTIVE session directly into COMPLETED + Reviewed
+				sameDayActive.EndTime = &endTime
+				sameDayActive.OrdersCount = item.OrdersCount
+				reconcileAppOrdersJSON(sameDayActive, item.OrdersCount)
+				sameDayActive.Distance = distance
+				sameDayActive.FuelCost = item.FuelCost
+				if startKM > 0 {
+					sameDayActive.StartKM = startKM
+				}
+				if endKM > 0 {
+					sameDayActive.EndKM = endKM
+				}
+				if appType != "" {
+					sameDayActive.ApplicationType = appType
+				}
+				sameDayActive.Status = "COMPLETED"
+				sameDayActive.IsReviewed = true
+				sameDayActive.ReviewedBy = reviewerID
+				sameDayActive.ReviewNotes = "معتمد عبر الإدخال اليدوي"
+				sameDayActive.IsEditedBySupervisor = true
+				sameDayActive.EditedByName = reviewerName
+				sameDayActive.Notes = noteText
+
+				if err := txRepo.Update(ctx, sameDayActive); err != nil {
+					return err
+				}
+
+				if s.empProvider != nil {
+					_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount)
+				}
+
+				savedSessions = append(savedSessions, *sameDayActive)
 			} else {
 				newSess := &WorkSession{
 					ID:                   uuid.New(),
@@ -170,6 +216,45 @@ func (s *workService) SaveManualEntries(
 	}
 
 	return savedSessions, nil
+}
+
+func (s *workService) DeleteWorkSession(
+	ctx context.Context,
+	sessionID uuid.UUID,
+	branchFilter *uuid.UUID,
+	adminName string,
+) (*WorkSession, error) {
+	session, err := s.repo.FindByID(ctx, sessionID)
+	if err != nil || session == nil {
+		return nil, errors.New("الشفت غير موجود")
+	}
+
+	if branchFilter != nil && *branchFilter != uuid.Nil && session.EmployeeID != nil && s.empProvider != nil {
+		emp, empErr := s.empProvider.GetEmployee(ctx, *session.EmployeeID)
+		if empErr != nil || emp == nil || emp.BranchID == nil || *emp.BranchID != *branchFilter {
+			return nil, errors.New("غير مصرح بحذف شفت تابع لفرع آخر")
+		}
+	}
+
+	err = s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
+		if err := txRepo.SoftDeleteByIDs(ctx, []uuid.UUID{sessionID}); err != nil {
+			return err
+		}
+
+		if session.EmployeeID != nil && s.empProvider != nil {
+			if strings.EqualFold(session.Status, "ACTIVE") {
+				_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, 0, 0)
+			} else if session.IsReviewed && (session.Distance > 0 || session.OrdersCount > 0) {
+				_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, -session.Distance, -session.OrdersCount)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return session, nil
 }
 
 

@@ -29,12 +29,20 @@ func (a *Attendance) BeforeCreate(tx *gorm.DB) error {
 }
 
 type AttendanceInfo struct {
-	EmployeeID     uuid.UUID `json:"employee_id"`
-	EmployeeName   string    `json:"employee_name"`
-	NationalID     string    `json:"national_id"`
-	BranchName     string    `json:"branch_name"`
-	VehicleType    string    `json:"vehicle_type"`
-	Status         string    `json:"status"`
-	Note           string    `json:"note"`
-	HasWorkSession bool      `json:"has_work_session"`
+	EmployeeID     uuid.UUID  `json:"employee_id"`
+	EmployeeName   string     `json:"employee_name"`
+	KeyNumber      string     `json:"key_number"`
+	NationalID     string     `json:"national_id"`
+	BranchName     string     `json:"branch_name"`
+	VehicleType    string     `json:"vehicle_type"`
+	Status         string     `json:"status"`
+	Note           string     `json:"note"`
+	HasWorkSession bool       `json:"has_work_session"`
+	IsManualEntry  bool       `json:"is_manual_entry"`
+	IsManualStatus bool       `json:"is_manual_status"`
+	OrdersCount    int        `json:"orders_count"`
+	SessionID      *uuid.UUID `json:"session_id,omitempty"`
+	StartTime      *time.Time `json:"start_time,omitempty"`
+	EndTime        *time.Time `json:"end_time,omitempty"`
+	SessionStatus  string     `json:"session_status,omitempty"`
 }

@@ -24,20 +24,33 @@ type IAttendanceContract interface {
 type EmployeeInfo struct {
 	ID          uuid.UUID
 	Name        string
+	KeyNumber   string
 	NationalID  string
 	BranchID    *uuid.UUID
 	BranchName  string
 	VehicleType string
 }
 
+type DailyWorkActivity struct {
+	EmployeeID    uuid.UUID
+	SessionID     uuid.UUID
+	StartTime     time.Time
+	EndTime       *time.Time
+	OrdersCount   int
+	SessionStatus string
+	IsManualEntry bool
+}
+
 type EmployeeFinder interface {
 	FindAllEmployees(ctx context.Context, branchID *uuid.UUID) ([]EmployeeInfo, error)
 	FindEmployeeByID(ctx context.Context, id uuid.UUID) (*EmployeeInfo, error)
+	FindDailyWorkActivity(ctx context.Context, date string, branchID *uuid.UUID) (map[uuid.UUID]*DailyWorkActivity, error)
 }
 
 type AttendanceService interface {
 	IAttendanceContract
 	GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error)
+	GetMonthAttendance(ctx context.Context, month string, branchID *uuid.UUID) ([]AttendanceStatusDTO, error)
 	GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error)
 	ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error)
 }
@@ -52,6 +65,43 @@ func NewAttendanceService(repo AttendanceRepository, employeeFinder EmployeeFind
 		repo:           repo,
 		employeeFinder: employeeFinder,
 	}
+}
+
+func (s *attendanceService) GetMonthAttendance(ctx context.Context, month string, branchID *uuid.UUID) ([]AttendanceStatusDTO, error) {
+	if len(month) < 7 {
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		month = time.Now().In(riyadh).Format("2006-01")
+	}
+	records, err := s.repo.FindByMonth(ctx, month[:7])
+	if err != nil {
+		return nil, err
+	}
+
+	var allowed map[uuid.UUID]bool
+	if branchID != nil && *branchID != uuid.Nil {
+		emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
+		if err != nil {
+			return nil, err
+		}
+		allowed = make(map[uuid.UUID]bool, len(emps))
+		for _, e := range emps {
+			allowed[e.ID] = true
+		}
+	}
+
+	out := make([]AttendanceStatusDTO, 0, len(records))
+	for _, r := range records {
+		if allowed != nil && !allowed[r.EmployeeID] {
+			continue
+		}
+		out = append(out, AttendanceStatusDTO{
+			EmployeeID: r.EmployeeID,
+			Date:       r.Date,
+			Status:     r.Status,
+			Note:       r.Note,
+		})
+	}
+	return out, nil
 }
 
 func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error) {
@@ -76,7 +126,8 @@ func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, empl
 
 func (s *attendanceService) GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error) {
 	if date == "" {
-		date = time.Now().Format("2006-01-02")
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		date = time.Now().In(riyadh).Format("2006-01-02")
 	}
 
 	emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
@@ -89,6 +140,11 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		return nil, err
 	}
 
+	activityMap, err := s.employeeFinder.FindDailyWorkActivity(ctx, date, branchID)
+	if err != nil {
+		activityMap = make(map[uuid.UUID]*DailyWorkActivity)
+	}
+
 	recordMap := make(map[uuid.UUID]*Attendance)
 	for i := range existingRecords {
 		recordMap[existingRecords[i].EmployeeID] = &existingRecords[i]
@@ -99,15 +155,34 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		info := AttendanceInfo{
 			EmployeeID:   emp.ID,
 			EmployeeName: emp.Name,
+			KeyNumber:    emp.KeyNumber,
 			NationalID:   emp.NationalID,
 			BranchName:   emp.BranchName,
 			VehicleType:  emp.VehicleType,
 			Status:       "absent",
 		}
 
+		act, hasActivity := activityMap[emp.ID]
+		if hasActivity && act != nil {
+			sid := act.SessionID
+			st := act.StartTime
+			info.HasWorkSession = true
+			info.IsManualEntry = act.IsManualEntry
+			info.OrdersCount = act.OrdersCount
+			info.SessionID = &sid
+			info.StartTime = &st
+			info.EndTime = act.EndTime
+			info.SessionStatus = act.SessionStatus
+		}
+
 		if rec, ok := recordMap[emp.ID]; ok {
+			// Explicit manual attendance record (including manual absence) always takes precedence
 			info.Status = rec.Status
 			info.Note = rec.Note
+			info.IsManualStatus = true
+		} else if hasActivity {
+			// Automatically mark present if the driver went out on a shift or had manual orders added
+			info.Status = "present"
 		}
 
 		result = append(result, info)
@@ -118,7 +193,8 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 
 func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error) {
 	if date == "" {
-		date = time.Now().Format("2006-01-02")
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		date = time.Now().In(riyadh).Format("2006-01-02")
 	}
 
 	attendance := &Attendance{
@@ -138,13 +214,15 @@ func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.U
 	}
 
 	return &AttendanceInfo{
-		EmployeeID:   emp.ID,
-		EmployeeName: emp.Name,
-		NationalID:   emp.NationalID,
-		BranchName:   emp.BranchName,
-		VehicleType:  emp.VehicleType,
-		Status:       status,
-		Note:         note,
+		EmployeeID:     emp.ID,
+		EmployeeName:   emp.Name,
+		KeyNumber:      emp.KeyNumber,
+		NationalID:     emp.NationalID,
+		BranchName:     emp.BranchName,
+		VehicleType:    emp.VehicleType,
+		Status:         status,
+		Note:           note,
+		IsManualStatus: true,
 	}, nil
 }
 

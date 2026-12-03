@@ -178,6 +178,50 @@ func (h *WorkHandler) UpdateWorkSession(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
+func (h *WorkHandler) DeleteWorkSession(c *gin.Context) {
+	idStr := c.Param("id")
+	sessionID, err := uuid.Parse(idStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الشفت غير صالح"})
+		return
+	}
+
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
+	var branchFilter *uuid.UUID
+	if !scope.IsGlobal || scope.BranchID != nil {
+		branchFilter = scope.BranchID
+	}
+
+	_, adminName := getAdminInfo(c)
+	deleted, err := h.svc.DeleteWorkSession(c.Request.Context(), sessionID, branchFilter, adminName)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "غير مصرح") {
+			status = http.StatusForbidden
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	if h.audit != nil {
+		h.audit.LogAction(
+			c.Request.Context(),
+			adminName,
+			"DELETE_WORK_SESSION",
+			fmt.Sprintf("حذف شفت (%s) — الطلبات: %d", sessionID.String(), deleted.OrdersCount),
+			c.ClientIP(),
+			branchFilter,
+		)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "تم حذف الشفت بنجاح", "id": sessionID})
+}
+
 func (h *WorkHandler) ReviewWorkSession(c *gin.Context) {
 	idStr := c.Param("id")
 	sessionID, err := uuid.Parse(idStr)

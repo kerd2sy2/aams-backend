@@ -63,6 +63,23 @@ func (h *AttendanceHandler) GetMyMonthAttendance(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"month": month, "data": list})
 }
 
+func (h *AttendanceHandler) GetMonthAttendance(c *gin.Context) {
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	month := c.DefaultQuery("month", time.Now().In(riyadh).Format("2006-01"))
+	branchID := attendanceBranchID(c)
+
+	list, err := h.svc.GetMonthAttendance(c.Request.Context(), month, branchID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("فشل في جلب سجل حضور الشهر: %v", err)})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"month": month,
+		"data":  list,
+	})
+}
+
 func (h *AttendanceHandler) GetAttendance(c *gin.Context) {
 	date := c.DefaultQuery("date", time.Now().Format("2006-01-02"))
 	branchID := attendanceBranchID(c)

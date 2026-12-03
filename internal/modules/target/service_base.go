@@ -13,9 +13,9 @@ type TargetService interface {
 	GetDashboardSummary(ctx context.Context, month string, branch string) (*TargetDashboardSummaryDTO, error)
 	ListIdentifiers(ctx context.Context, search, status, month string, branch string) ([]IdentifierPerformanceDTO, error)
 	GetIdentifierDetails(ctx context.Context, id uuid.UUID, month string) (*IdentifierDetailsDTO, error)
-	CreateIdentifier(ctx context.Context, name, appName, code string, monthlyTarget, dailyTarget int) (*Identifier, error)
+	CreateIdentifier(ctx context.Context, name, appName, code string, monthlyTarget, dailyTarget int, imageURL ...string) (*Identifier, error)
 	UpdateIdentifier(ctx context.Context, id uuid.UUID, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string) error
-	UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string) error
+	UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string, imageURL ...string) error
 	LinkEmployeeToIdentifier(ctx context.Context, idOrCode string, employeeID *string) error
 	DeleteIdentifier(ctx context.Context, id uuid.UUID) error
 	DeleteAllIdentifiers(ctx context.Context) error

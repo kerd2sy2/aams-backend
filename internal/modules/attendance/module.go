@@ -2,6 +2,8 @@ package attendance
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -18,6 +20,7 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 	var rows []struct {
 		ID          uuid.UUID  `gorm:"column:id"`
 		Name        string     `gorm:"column:name"`
+		KeyNumber   string     `gorm:"column:key_number"`
 		NationalID  string     `gorm:"column:national_id"`
 		BranchID    *uuid.UUID `gorm:"column:branch_id"`
 		VehicleType string     `gorm:"column:vehicle_type"`
@@ -25,9 +28,11 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 	}
 
 	q := f.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
+		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
-		Where("employees.deleted_at IS NULL")
+		Where("employees.deleted_at IS NULL").
+		Where("(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER')").
+		Where("(employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))")
 
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("employees.branch_id = ?", *branchID)
@@ -42,6 +47,7 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 		result[i] = EmployeeInfo{
 			ID:          r.ID,
 			Name:        r.Name,
+			KeyNumber:   r.KeyNumber,
 			NationalID:  r.NationalID,
 			BranchID:    r.BranchID,
 			BranchName:  r.BranchName,
@@ -51,10 +57,92 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 	return result, nil
 }
 
+func (f *gormEmployeeFinder) FindDailyWorkActivity(ctx context.Context, date string, branchID *uuid.UUID) (map[uuid.UUID]*DailyWorkActivity, error) {
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	parsedDay, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(date), riyadh)
+	if err != nil {
+		return nil, err
+	}
+	startOfDay := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 0, 0, 0, 0, riyadh)
+	endOfDay := startOfDay.AddDate(0, 0, 1)
+
+	var rows []struct {
+		ID          uuid.UUID  `gorm:"column:id"`
+		EmployeeID  *uuid.UUID `gorm:"column:employee_id"`
+		IsWorking   bool       `gorm:"column:is_working"`
+		StartTime   time.Time  `gorm:"column:start_time"`
+		EndTime     *time.Time `gorm:"column:end_time"`
+		OrdersCount int        `gorm:"column:orders_count"`
+		Status      string     `gorm:"column:status"`
+		Notes       string     `gorm:"column:notes"`
+		ReviewNotes string     `gorm:"column:review_notes"`
+	}
+
+	q := f.db.WithContext(ctx).Table("work_sessions").
+		Select("work_sessions.id, work_sessions.employee_id, COALESCE(employees.is_working, false) AS is_working, work_sessions.start_time, work_sessions.end_time, work_sessions.orders_count, work_sessions.status, work_sessions.notes, work_sessions.review_notes").
+		Joins("JOIN employees ON employees.id = work_sessions.employee_id").
+		Where("work_sessions.deleted_at IS NULL").
+		Where("work_sessions.employee_id IS NOT NULL").
+		Where("work_sessions.start_time >= ? AND work_sessions.start_time < ?", startOfDay, endOfDay)
+
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Where("employees.branch_id = ?", *branchID)
+	}
+
+	if err := q.Order("work_sessions.start_time ASC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	activity := make(map[uuid.UUID]*DailyWorkActivity, len(rows))
+	for _, r := range rows {
+		if r.EmployeeID == nil || *r.EmployeeID == uuid.Nil {
+			continue
+		}
+		empID := *r.EmployeeID
+		isManual := strings.Contains(r.ReviewNotes, "الإدخال اليدوي") ||
+			strings.Contains(r.Notes, "إدخال يدوي")
+		isRowCompleted := strings.EqualFold(r.Status, "COMPLETED")
+		isRowLiveActive := strings.EqualFold(r.Status, "ACTIVE") && r.IsWorking
+
+		if existing, ok := activity[empID]; ok {
+			existing.OrdersCount += r.OrdersCount
+			if r.EndTime != nil {
+				existing.EndTime = r.EndTime
+			}
+			// COMPLETED always takes precedence over any orphaned/stale ACTIVE session on the same day
+			if isRowCompleted {
+				existing.SessionID = r.ID
+				existing.SessionStatus = "COMPLETED"
+				existing.IsManualEntry = isManual
+			} else if isRowLiveActive && !strings.EqualFold(existing.SessionStatus, "COMPLETED") {
+				existing.SessionID = r.ID
+				existing.SessionStatus = "ACTIVE"
+			}
+		} else {
+			status := r.Status
+			if strings.EqualFold(status, "ACTIVE") && !r.IsWorking {
+				status = "COMPLETED"
+			}
+			activity[empID] = &DailyWorkActivity{
+				EmployeeID:    empID,
+				SessionID:     r.ID,
+				StartTime:     r.StartTime,
+				EndTime:       r.EndTime,
+				OrdersCount:   r.OrdersCount,
+				SessionStatus: status,
+				IsManualEntry: isManual,
+			}
+		}
+	}
+
+	return activity, nil
+}
+
 func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID) (*EmployeeInfo, error) {
 	var r struct {
 		ID          uuid.UUID  `gorm:"column:id"`
 		Name        string     `gorm:"column:name"`
+		KeyNumber   string     `gorm:"column:key_number"`
 		NationalID  string     `gorm:"column:national_id"`
 		BranchID    *uuid.UUID `gorm:"column:branch_id"`
 		VehicleType string     `gorm:"column:vehicle_type"`
@@ -62,7 +150,7 @@ func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID)
 	}
 
 	err := f.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
+		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.id = ? AND employees.deleted_at IS NULL", id).
 		First(&r).Error
@@ -73,6 +161,7 @@ func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID)
 	return &EmployeeInfo{
 		ID:          r.ID,
 		Name:        r.Name,
+		KeyNumber:   r.KeyNumber,
 		NationalID:  r.NationalID,
 		BranchID:    r.BranchID,
 		BranchName:  r.BranchName,
@@ -98,6 +187,7 @@ func NewModule(db *gorm.DB) *Module {
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/attendance/my-month", m.Handler.GetMyMonthAttendance)
+	rg.GET("/attendance/month", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetMonthAttendance)
 	rg.GET("/attendance", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.GetAttendance)
 	rg.POST("/attendance/:employee_id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.Handler.ToggleAttendance)
 }

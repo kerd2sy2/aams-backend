@@ -57,6 +57,9 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 
 	now := time.Now()
 	startOfDay, endOfDay := getOperationalWindow(now)
+	opDateStr := startOfDay.Format("2006-01-02")
+
+	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))"
 
 	resp := &DashboardStatsResponse{
 		DistanceChart:    make([]ChartDataPoint, 0),
@@ -65,13 +68,15 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 		LatestActivities: make([]AuditLogResponse, 0),
 	}
 
-	// 1. Employee counts
-	empQuery := r.db.WithContext(ctx).Table("employees").Where("deleted_at IS NULL")
+	// 1. Driver counts (drivers only — matches /dashboard/attendance)
+	empQuery := r.db.WithContext(ctx).Table("employees").
+		Where("employees.deleted_at IS NULL").
+		Where(driverOnlyWhere)
 	if branchID != nil {
-		empQuery = empQuery.Where("branch_id = ?", *branchID)
+		empQuery = empQuery.Where("employees.branch_id = ?", *branchID)
 	}
 	empQuery.Count(&resp.TotalEmployees)
-	empQuery.Where("is_working = ?", true).Count(&resp.ActiveEmployees)
+	empQuery.Where("employees.is_working = ?", true).Count(&resp.ActiveEmployees)
 
 	// 2. Vehicle counts
 	vehQuery := r.db.WithContext(ctx).Table("vehicles").Where("deleted_at IS NULL")
@@ -83,7 +88,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 
 	// 3. Work sessions base query helper
 	baseQuery := func() *gorm.DB {
-		q := r.db.WithContext(ctx).Table("work_sessions")
+		q := r.db.WithContext(ctx).Table("work_sessions").Where("work_sessions.deleted_at IS NULL")
 		if branchID != nil {
 			q = q.Joins("JOIN employees ON employees.id = work_sessions.employee_id").
 				Where("employees.branch_id = ?", *branchID)
@@ -91,20 +96,29 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 		return q
 	}
 
-	baseQuery().Where("work_sessions.status = ?", "ACTIVE").Distinct("work_sessions.employee_id").Count(&resp.WorkingEmployees)
-
-	baseQuery().Where("(work_sessions.start_time >= ? AND work_sessions.start_time < ?) OR work_sessions.status = ?", startOfDay, endOfDay, "ACTIVE").
-		Distinct("work_sessions.employee_id").Count(&resp.TodayEmployees)
-
-	baseQuery().
-		Where("work_sessions.start_time >= ? AND work_sessions.start_time < ? AND work_sessions.status = ?", startOfDay, endOfDay, "COMPLETED").
-		Where("work_sessions.employee_id NOT IN (SELECT ws2.employee_id FROM work_sessions ws2 WHERE ws2.status = 'ACTIVE' AND ws2.employee_id IS NOT NULL)").
-		Distinct("work_sessions.employee_id").
-		Count(&resp.FinishedEmployees)
-
-	if resp.TodayEmployees < resp.WorkingEmployees+resp.FinishedEmployees {
-		resp.TodayEmployees = resp.WorkingEmployees + resp.FinishedEmployees
+	workingQ := r.db.WithContext(ctx).Table("work_sessions").
+		Joins("JOIN employees ON employees.id = work_sessions.employee_id").
+		Where("work_sessions.deleted_at IS NULL AND work_sessions.status = ?", "ACTIVE").
+		Where("employees.deleted_at IS NULL AND employees.is_working = ?", true).
+		Where(driverOnlyWhere).
+		Where("work_sessions.employee_id NOT IN (SELECT a.employee_id FROM attendances a WHERE a.date = ? AND a.status <> 'present')", opDateStr)
+	if branchID != nil {
+		workingQ = workingQ.Where("employees.branch_id = ?", *branchID)
 	}
+	workingQ.Distinct("work_sessions.employee_id").Count(&resp.WorkingEmployees)
+
+	finishedQ := r.db.WithContext(ctx).Table("employees").
+		Where("employees.deleted_at IS NULL").
+		Where(driverOnlyWhere).
+		Where("employees.id NOT IN (SELECT a.employee_id FROM attendances a WHERE a.date = ? AND a.status <> 'present')", opDateStr).
+		Where("employees.id NOT IN (SELECT ws2.employee_id FROM work_sessions ws2 JOIN employees e2 ON e2.id = ws2.employee_id WHERE ws2.deleted_at IS NULL AND ws2.status = 'ACTIVE' AND e2.deleted_at IS NULL AND e2.is_working = true AND ws2.employee_id IS NOT NULL)").
+		Where("(EXISTS (SELECT 1 FROM work_sessions ws WHERE ws.employee_id = employees.id AND ws.deleted_at IS NULL AND ws.status = 'COMPLETED' AND ws.start_time >= ? AND ws.start_time < ?) OR EXISTS (SELECT 1 FROM attendances a2 WHERE a2.employee_id = employees.id AND a2.date = ? AND a2.status = 'present'))", startOfDay, endOfDay, opDateStr)
+	if branchID != nil {
+		finishedQ = finishedQ.Where("employees.branch_id = ?", *branchID)
+	}
+	finishedQ.Count(&resp.FinishedEmployees)
+
+	resp.TodayEmployees = resp.WorkingEmployees + resp.FinishedEmployees
 
 	var daySums struct {
 		Orders   int64   `gorm:"column:orders"`
@@ -149,6 +163,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	var aggSessions []sessionAgg
 	chartQ := r.db.WithContext(ctx).Table("work_sessions").
 		Select("work_sessions.start_time, work_sessions.distance, work_sessions.orders_count, work_sessions.fuel_cost, work_sessions.is_reviewed").
+		Where("work_sessions.deleted_at IS NULL").
 		Where("work_sessions.start_time >= ?", firstOfMonth)
 	if branchID != nil {
 		chartQ = chartQ.Joins("JOIN employees ON employees.id = work_sessions.employee_id").
@@ -174,29 +189,20 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 		}
 	}
 
-	for i := 6; i >= 0; i-- {
-		day := now.AddDate(0, 0, -i)
-		dayStr := day.Format("2006-01-02")
-		totals := dayMap[dayStr]
-		var dist, fuel float64
-		if totals != nil {
-			dist = totals.dist
-			fuel = totals.fuel
-		}
-		resp.DistanceChart = append(resp.DistanceChart, ChartDataPoint{Date: dayStr, Value: dist})
-		resp.FuelCostChart = append(resp.FuelCostChart, ChartDataPoint{Date: dayStr, Value: fuel})
-	}
-
 	monthDays := lastOfMonth.Day()
 	for i := 1; i <= monthDays; i++ {
 		day := time.Date(now.Year(), now.Month(), i, 0, 0, 0, 0, now.Location())
 		dayStr := day.Format("2006-01-02")
 		totals := dayMap[dayStr]
-		var ord float64
+		var ord, dist, fuel float64
 		if totals != nil {
 			ord = totals.ord
+			dist = totals.dist
+			fuel = totals.fuel
 		}
 		resp.OrdersChart = append(resp.OrdersChart, ChartDataPoint{Date: dayStr, Value: ord})
+		resp.DistanceChart = append(resp.DistanceChart, ChartDataPoint{Date: dayStr, Value: dist})
+		resp.FuelCostChart = append(resp.FuelCostChart, ChartDataPoint{Date: dayStr, Value: fuel})
 	}
 
 	// 5. Latest activities
@@ -233,7 +239,8 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 	query := r.db.WithContext(ctx).Table("work_sessions").
 		Select("work_sessions.*, employees.name as employee_name, employees.key_number, branches.name as branch_name").
 		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
-		Joins("LEFT JOIN branches ON branches.id = employees.branch_id")
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("work_sessions.deleted_at IS NULL")
 
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	if t, err := time.ParseInLocation("2006-01-02", dateStr, riyadh); err == nil {

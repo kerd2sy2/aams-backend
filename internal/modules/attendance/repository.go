@@ -11,6 +11,7 @@ import (
 type AttendanceRepository interface {
 	Upsert(ctx context.Context, attendance *Attendance) error
 	FindByDate(ctx context.Context, date string) ([]Attendance, error)
+	FindByMonth(ctx context.Context, monthPrefix string) ([]Attendance, error)
 	FindByEmployeeAndDate(ctx context.Context, employeeID uuid.UUID, date string) (*Attendance, error)
 	FindByEmployeeAndMonth(ctx context.Context, employeeID uuid.UUID, monthPrefix string) ([]Attendance, error)
 	DeleteByEmployeeAndDate(ctx context.Context, employeeID uuid.UUID, date string) error
@@ -37,6 +38,12 @@ func (r *gormAttendanceRepository) Upsert(ctx context.Context, attendance *Atten
 func (r *gormAttendanceRepository) FindByDate(ctx context.Context, date string) ([]Attendance, error) {
 	var records []Attendance
 	err := r.db.WithContext(ctx).Where("date = ?", date).Find(&records).Error
+	return records, err
+}
+
+func (r *gormAttendanceRepository) FindByMonth(ctx context.Context, monthPrefix string) ([]Attendance, error) {
+	var records []Attendance
+	err := r.db.WithContext(ctx).Where("date LIKE ?", monthPrefix+"%").Find(&records).Error
 	return records, err
 }
 

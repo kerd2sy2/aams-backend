@@ -68,6 +68,7 @@ type WorkService interface {
 	EndWork(ctx context.Context, req EndWorkRequest, reviewerID *uuid.UUID, reviewerName string, isSupervisor bool) (*WorkSession, error)
 	SwapVehicle(ctx context.Context, req SwapVehicleRequest, actorName, actorRole string, actorBranchID *uuid.UUID, isSupervisor bool) (*WorkSession, error)
 	UpdateWorkSession(ctx context.Context, sessionID uuid.UUID, req UpdateWorkSessionRequest, adminName string) (*WorkSession, error)
+	DeleteWorkSession(ctx context.Context, sessionID uuid.UUID, branchFilter *uuid.UUID, adminName string) (*WorkSession, error)
 	ReviewSession(ctx context.Context, sessionID uuid.UUID, req ReviewWorkSessionRequest, reviewerID *uuid.UUID, reviewerName string) (*WorkSession, error)
 	GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.UUID, motorcycleNumber string) (*LastKMResponse, error)
 	ScanPlateImage(ctx context.Context, imageBase64 string) (map[string]interface{}, error)

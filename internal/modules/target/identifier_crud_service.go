@@ -119,7 +119,7 @@ func (s *targetService) GetIdentifierDetails(ctx context.Context, id uuid.UUID, 
 	}, nil
 }
 
-func (s *targetService) CreateIdentifier(ctx context.Context, name, appName, code string, monthlyTarget, dailyTarget int) (*Identifier, error) {
+func (s *targetService) CreateIdentifier(ctx context.Context, name, appName, code string, monthlyTarget, dailyTarget int, imageURL ...string) (*Identifier, error) {
 	name = strings.TrimSpace(name)
 	appName = strings.TrimSpace(appName)
 	if name == "" {
@@ -141,10 +141,16 @@ func (s *targetService) CreateIdentifier(ctx context.Context, name, appName, cod
 		dailyTarget = 18
 	}
 
+	img := ""
+	if len(imageURL) > 0 {
+		img = strings.TrimSpace(imageURL[0])
+	}
+
 	ident := &Identifier{
 		Name:          name,
 		AppName:       appName,
 		Code:          strings.TrimSpace(code),
+		ImageURL:      img,
 		MonthlyTarget: monthlyTarget,
 		DailyTarget:   dailyTarget,
 		IsActive:      true,
@@ -196,7 +202,7 @@ func (s *targetService) UpdateIdentifier(ctx context.Context, id uuid.UUID, name
 	return s.targetRepo.UpdateIdentifier(ctx, ident)
 }
 
-func (s *targetService) UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string) error {
+func (s *targetService) UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string, imageURL ...string) error {
 	ident, err := s.targetRepo.FindIdentifierByIDOrCode(ctx, idOrCode)
 	if err != nil {
 		return err
@@ -209,6 +215,9 @@ func (s *targetService) UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode
 	}
 	if strings.TrimSpace(code) != "" {
 		ident.Code = strings.TrimSpace(code)
+	}
+	if len(imageURL) > 0 && strings.TrimSpace(imageURL[0]) != "" {
+		ident.ImageURL = strings.TrimSpace(imageURL[0])
 	}
 	if monthlyTarget > 0 {
 		ident.MonthlyTarget = monthlyTarget
