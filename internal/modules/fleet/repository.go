@@ -22,6 +22,7 @@ type VehicleRepository interface {
 	FindAll(ctx context.Context, filter VehicleFilter) ([]Vehicle, int64, error)
 	SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error)
 	FindAssignedDriversMap(ctx context.Context) (byPlate map[string][2]string, byKey map[string][2]string)
+	FindActiveSessionPlates(ctx context.Context) map[string]bool
 	CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error)
 	UpdateOdometer(ctx context.Context, plateNumber string, newKM float64, distance float64) error
 	RecordOilChange(ctx context.Context, id uuid.UUID, currentKM float64) error
@@ -235,6 +236,32 @@ func (r *gormVehicleRepository) FindAssignedDriversMap(ctx context.Context) (map
 		}
 	}
 	return byPlate, byKey
+}
+
+func (r *gormVehicleRepository) FindActiveSessionPlates(ctx context.Context) map[string]bool {
+	active := make(map[string]bool)
+	var rows []struct {
+		SessionPlate string `gorm:"column:session_plate"`
+		EmpPlate     string `gorm:"column:emp_plate"`
+	}
+	err := r.db.WithContext(ctx).
+		Table("work_sessions ws").
+		Select("COALESCE(ws.motorcycle_number, '') AS session_plate, COALESCE(e.motorcycle_number, '') AS emp_plate").
+		Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
+		Where("ws.status = ? AND ws.deleted_at IS NULL", "ACTIVE").
+		Scan(&rows).Error
+	if err != nil {
+		return active
+	}
+	for _, row := range rows {
+		if sp := strings.ToLower(strings.TrimSpace(row.SessionPlate)); sp != "" {
+			active[sp] = true
+		}
+		if ep := strings.ToLower(strings.TrimSpace(row.EmpPlate)); ep != "" {
+			active[ep] = true
+		}
+	}
+	return active
 }
 
 func (r *gormVehicleRepository) CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error) {

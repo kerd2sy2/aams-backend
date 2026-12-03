@@ -268,12 +268,24 @@ func calculateVehicleOilStatus(v *Vehicle) (needsOil bool, remainingKM float64) 
 	return drivenSinceOil >= interval, remaining
 }
 
+func resolveLiveVehicleStatus(v Vehicle, activePlates map[string]bool) string {
+	if v.Status == VehicleStatusMaintenance {
+		return VehicleStatusMaintenance
+	}
+	if activePlates[strings.ToLower(strings.TrimSpace(v.PlateNumber))] {
+		return VehicleStatusInUse
+	}
+	return VehicleStatusAvailable
+}
+
 func (s *vehicleService) GetByID(ctx context.Context, id uuid.UUID) (*VehicleResponse, error) {
 	vehicle, err := s.vehicleRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, ErrVehicleNotFound
 	}
 
+	activePlates := s.vehicleRepo.FindActiveSessionPlates(ctx)
+	vehicle.Status = resolveLiveVehicleStatus(*vehicle, activePlates)
 	needsOil, remaining := calculateVehicleOilStatus(vehicle)
 
 	return &VehicleResponse{
@@ -293,8 +305,10 @@ func (s *vehicleService) GetAll(ctx context.Context, filter VehicleFilter) ([]Ve
 		return nil, 0, err
 	}
 
+	activePlates := s.vehicleRepo.FindActiveSessionPlates(ctx)
 	responses := make([]VehicleResponse, len(vehicles))
 	for i, v := range vehicles {
+		v.Status = resolveLiveVehicleStatus(v, activePlates)
 		needsOil, remaining := calculateVehicleOilStatus(&v)
 
 		responses[i] = VehicleResponse{
@@ -313,8 +327,10 @@ func (s *vehicleService) SearchByPlateDigits(ctx context.Context, digits string)
 		return nil, err
 	}
 	byPlate, byKey := s.vehicleRepo.FindAssignedDriversMap(ctx)
+	activePlates := s.vehicleRepo.FindActiveSessionPlates(ctx)
 	responses := make([]VehicleResponse, len(vehicles))
 	for i, v := range vehicles {
+		v.Status = resolveLiveVehicleStatus(v, activePlates)
 		needsOil, remaining := calculateVehicleOilStatus(&v)
 		var drvName, drvPhone string
 		if d, ok := byPlate[strings.ToLower(strings.TrimSpace(v.PlateNumber))]; ok {
