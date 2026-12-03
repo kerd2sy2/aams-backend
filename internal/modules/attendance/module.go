@@ -32,7 +32,8 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.deleted_at IS NULL").
 		Where("(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER')").
-		Where("(employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))")
+		Where("(employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))").
+		Where("(employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE')")
 
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("employees.branch_id = ?", *branchID)

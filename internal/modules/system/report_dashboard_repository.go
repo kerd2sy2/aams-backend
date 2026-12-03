@@ -59,7 +59,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	startOfDay, endOfDay := getOperationalWindow(now)
 	opDateStr := startOfDay.Format("2006-01-02")
 
-	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))"
+	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA')) AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE')"
 
 	resp := &DashboardStatsResponse{
 		DistanceChart:    make([]ChartDataPoint, 0),
