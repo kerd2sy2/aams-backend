@@ -156,12 +156,13 @@ func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login str
 		BranchID           *uuid.UUID `gorm:"column:branch_id"`
 		BranchName         string     `gorm:"column:branch_name"`
 		Permissions        string     `gorm:"column:permissions"`
+		IsVerified         bool       `gorm:"column:is_verified"`
 	}
 
 	variations := NormalizeSaudiPhoneVariations(login)
 
 	query := r.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.password_hash, employees.must_change_password, employees.password_changed_at, employees.branch_id, branches.name as branch_name, employees.permissions").
+		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.password_hash, employees.must_change_password, employees.password_changed_at, employees.branch_id, branches.name as branch_name, employees.permissions, employees.is_verified").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id")
 
 	if parsedID, err := uuid.Parse(strings.TrimSpace(login)); err == nil && parsedID != uuid.Nil {
@@ -200,6 +201,7 @@ func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login str
 		"must_change_password": emp.MustChangePassword,
 		"password_changed_at":  emp.PasswordChangedAt,
 		"permissions":          emp.Permissions,
+		"is_verified":          emp.IsVerified,
 	}
 	if emp.BranchID != nil {
 		res["branch_id"] = emp.BranchID.String()

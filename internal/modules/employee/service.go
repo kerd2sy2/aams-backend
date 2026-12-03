@@ -220,6 +220,9 @@ func (s *employeeService) Update(ctx context.Context, id uuid.UUID, req UpdateEm
 	if ws := strings.ToUpper(strings.TrimSpace(req.WorkStatus)); ws == "ACTIVE" || ws == "SICK_LEAVE" || ws == "DOC_ISSUE" || ws == "ABSCONDED_RESIGNED" {
 		emp.WorkStatus = ws
 	}
+	if req.IsVerified != nil {
+		emp.IsVerified = *req.IsVerified
+	}
 	if req.ClearBranch {
 		emp.BranchID = nil
 		emp.Branch = nil

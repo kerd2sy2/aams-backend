@@ -194,9 +194,10 @@ func (h *AuthHandler) Me(c *gin.Context) {
 					"vehicle_type":           emp.VehicleType,
 					"nationality":            emp.Nationality,
 					"date_of_birth":          emp.DateOfBirth,
-					"iqama_expiration_date":  emp.IqamaExpirationDate,
+					"iqama_expiration_date":   emp.IqamaExpirationDate,
 					"license_expiration_date": emp.LicenseExpirationDate,
-					"localized_names":        emp.LocalizedNames,
+					"localized_names":         emp.LocalizedNames,
+					"is_verified":             emp.IsVerified,
 				})
 				return
 			}
@@ -280,6 +281,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 			resp["iqama_expiration_date"] = emp.IqamaExpirationDate
 			resp["license_expiration_date"] = emp.LicenseExpirationDate
 			resp["localized_names"] = emp.LocalizedNames
+			resp["is_verified"] = emp.IsVerified
 			resp["national_id_image"] = cleanDoc(emp.NationalIDImage)
 			resp["driving_license_image"] = cleanDoc(emp.DrivingLicenseImage)
 			resp["passport_image"] = cleanDoc(emp.PassportImage)

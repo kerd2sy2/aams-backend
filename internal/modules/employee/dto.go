@@ -64,6 +64,7 @@ type CreateEmployeeRequest struct {
 	VehicleType              string              `json:"vehicle_type"`
 	Shift                    string              `json:"shift"`
 	WorkStatus               string              `json:"work_status"`
+	IsVerified               *bool               `json:"is_verified"`
 	BranchID                 *uuid.UUID          `json:"branch_id"`
 	ClearBranch              bool                `json:"clear_branch"`
 	RoleID                   *uuid.UUID          `json:"role_id"`
@@ -96,6 +97,7 @@ type UpdateEmployeeRequest struct {
 	VehicleType              string              `json:"vehicle_type"`
 	Shift                    string              `json:"shift"`
 	WorkStatus               string              `json:"work_status"`
+	IsVerified               *bool               `json:"is_verified"`
 	BranchID                 *uuid.UUID          `json:"branch_id"`
 	ClearBranch              bool                `json:"clear_branch"`
 	RoleID                   *uuid.UUID          `json:"role_id"`

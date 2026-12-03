@@ -111,10 +111,11 @@ func (r *gormOTPRepository) FindEmployeeByNationalID(ctx context.Context, nation
 		Shift            string     `gorm:"column:shift"`
 		BranchID         *uuid.UUID `gorm:"column:branch_id"`
 		BranchName       string     `gorm:"column:branch_name"`
+		IsVerified       bool       `gorm:"column:is_verified"`
 	}
 
 	err := r.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.branch_id, branches.name as branch_name").
+		Select("employees.id, employees.name, employees.national_id, employees.employee_number, employees.job_role, employees.phone, employees.personal_image, employees.motorcycle_number, employees.key_number, employees.vehicle_type, employees.shift, employees.branch_id, branches.name as branch_name, employees.is_verified").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.national_id = ? AND employees.deleted_at IS NULL", nationalID).
 		First(&emp).Error
@@ -137,6 +138,7 @@ func (r *gormOTPRepository) FindEmployeeByNationalID(ctx context.Context, nation
 		"branch_name":       emp.BranchName,
 		"is_employee":       true,
 		"role":              emp.JobRole,
+		"is_verified":       emp.IsVerified,
 	}
 	if emp.BranchID != nil {
 		res["branch_id"] = emp.BranchID.String()

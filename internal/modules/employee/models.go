@@ -51,6 +51,7 @@ type Employee struct {
 	Language                 string              `gorm:"type:varchar(10);default:'ar'" json:"language"`
 	MustChangePassword       bool                `gorm:"default:true" json:"must_change_password"`
 	IsWorking                bool                `gorm:"default:false" json:"is_working"`
+	IsVerified               bool                `gorm:"default:false" json:"is_verified"`
 	WorkStatus               string              `gorm:"type:varchar(30);default:'ACTIVE';index" json:"work_status"`
 	RoleID                   *uuid.UUID          `gorm:"type:char(36);index" json:"role_id"`
 	RoleObj                  *rootDomain.Role    `gorm:"foreignKey:RoleID" json:"role_obj,omitempty"`

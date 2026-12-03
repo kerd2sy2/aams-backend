@@ -120,6 +120,7 @@ type Employee struct {
 	PushToken                string         `gorm:"type:text" json:"push_token"`
 	DeviceUUID               string         `gorm:"type:varchar(100)" json:"device_uuid"`
 	Language                 string         `gorm:"type:varchar(10);default:'ar'" json:"language"`
+	IsVerified               bool           `gorm:"default:false" json:"is_verified"`
 	MustChangePassword       bool           `gorm:"default:false" json:"must_change_password"`
 	PasswordChangedAt        *time.Time     `gorm:"column:password_changed_at" json:"-"`
 	CreatedAt                time.Time      `json:"created_at"`
