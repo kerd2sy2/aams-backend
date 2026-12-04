@@ -218,7 +218,14 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 		ApplicationType string    `gorm:"column:application_type"`
 	}
 
-	// Step 1: Unlink any employee(s) currently holding this identifier code
+	var targetEmpUUID uuid.UUID
+	if employeeID != nil && strings.TrimSpace(*employeeID) != "" {
+		if parsed, err := uuid.Parse(strings.TrimSpace(*employeeID)); err == nil {
+			targetEmpUUID = parsed
+		}
+	}
+
+	// Step 1: Unlink any OTHER employee(s) currently holding this identifier code (never unlink the target employee itself)
 	var holders []empRow
 	_ = r.db.WithContext(ctx).Table("employees").
 		Select("id, name, assigned_apps, application_id, application_type").
@@ -226,6 +233,9 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 		Find(&holders).Error
 
 	for _, h := range holders {
+		if targetEmpUUID != uuid.Nil && h.ID == targetEmpUUID {
+			continue
+		}
 		appsMap := map[string]string{}
 		if strings.HasPrefix(strings.TrimSpace(h.AssignedApps), "{") {
 			_ = json.Unmarshal([]byte(h.AssignedApps), &appsMap)
@@ -311,12 +321,9 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 	appsMap[normApp] = codeToSet
 	jsonBytes, _ := json.Marshal(appsMap)
 
-	newAppID := strings.TrimSpace(target.ApplicationID)
-	newAppType := strings.TrimSpace(target.ApplicationType)
-	if newAppID == "" || normalizeTargetAppKey(newAppType) == normApp {
-		newAppID = codeToSet
-		newAppType = normApp
-	}
+	// Explicitly linked identifier becomes the employee's active primary identifier
+	newAppID := codeToSet
+	newAppType := normApp
 
 	_ = r.db.WithContext(ctx).Table("employees").
 		Where("id = ? AND deleted_at IS NULL", empUUID).
