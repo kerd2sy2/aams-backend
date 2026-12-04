@@ -128,7 +128,7 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 	if date == "" {
 		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 		nowRiyadh := time.Now().In(riyadh)
-		if nowRiyadh.Hour()*60+nowRiyadh.Minute() < 4*60+30 {
+		if nowRiyadh.Hour() < 10 {
 			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
 		}
 		date = nowRiyadh.Format("2006-01-02")
@@ -239,7 +239,7 @@ func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.U
 	if date == "" {
 		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 		nowRiyadh := time.Now().In(riyadh)
-		if nowRiyadh.Hour()*60+nowRiyadh.Minute() < 4*60+30 {
+		if nowRiyadh.Hour() < 10 {
 			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
 		}
 		date = nowRiyadh.Format("2006-01-02")

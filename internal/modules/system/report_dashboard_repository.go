@@ -22,25 +22,20 @@ var (
 	dashboardCache   = make(map[string]cachedDashboardEntry)
 )
 
-// getOperationalWindow returns the start and end of the current operational business day.
-// The operational day cut-off is 04:30 AM (Asia/Riyadh timezone): [04:30 AM -> next day 04:30 AM).
+// getOperationalWindow returns the start and end of the operational business day shown on the dashboard.
+// Each operational day D spans [D 04:30 AM -> (D+1) 04:30 AM) Asia/Riyadh.
+// The dashboard keeps displaying yesterday's operational day until 10:00 AM Riyadh time,
+// then switches to today's operational day (which already includes drivers who started >= 04:30 AM).
 func getOperationalWindow(t time.Time) (time.Time, time.Time) {
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	now := t.In(riyadh)
-	cutoffMinutes := 4*60 + 30
 
-	var start time.Time
-	var end time.Time
-
-	if now.Hour()*60+now.Minute() < cutoffMinutes {
-		yesterday := now.AddDate(0, 0, -1)
-		start = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 4, 30, 0, 0, riyadh)
-		end = time.Date(now.Year(), now.Month(), now.Day(), 4, 30, 0, 0, riyadh)
-	} else {
-		tomorrow := now.AddDate(0, 0, 1)
-		start = time.Date(now.Year(), now.Month(), now.Day(), 4, 30, 0, 0, riyadh)
-		end = time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 4, 30, 0, 0, riyadh)
+	targetDay := now
+	if now.Hour() < 10 {
+		targetDay = now.AddDate(0, 0, -1)
 	}
+	start := time.Date(targetDay.Year(), targetDay.Month(), targetDay.Day(), 4, 30, 0, 0, riyadh)
+	end := start.AddDate(0, 0, 1)
 	return start, end
 }
 
@@ -116,6 +111,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	workingQ := r.db.WithContext(ctx).Table("work_sessions").
 		Joins("JOIN employees ON employees.id = work_sessions.employee_id").
 		Where("work_sessions.deleted_at IS NULL AND work_sessions.status = ?", "ACTIVE").
+		Where("work_sessions.start_time >= ? AND work_sessions.start_time < ?", startOfDay, endOfDay).
 		Where("employees.deleted_at IS NULL AND employees.is_working = ?", true).
 		Where(driverOnlyWhere).
 		Where("work_sessions.employee_id NOT IN (SELECT a.employee_id FROM attendances a WHERE a.date = ? AND a.status <> 'present')", opDateStr)
@@ -128,7 +124,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 		Where("employees.deleted_at IS NULL").
 		Where(driverOnlyWhere).
 		Where("employees.id NOT IN (SELECT a.employee_id FROM attendances a WHERE a.date = ? AND a.status <> 'present')", opDateStr).
-		Where("employees.id NOT IN (SELECT ws2.employee_id FROM work_sessions ws2 JOIN employees e2 ON e2.id = ws2.employee_id WHERE ws2.deleted_at IS NULL AND ws2.status = 'ACTIVE' AND e2.deleted_at IS NULL AND e2.is_working = true AND ws2.employee_id IS NOT NULL)").
+		Where("employees.id NOT IN (SELECT ws2.employee_id FROM work_sessions ws2 JOIN employees e2 ON e2.id = ws2.employee_id WHERE ws2.deleted_at IS NULL AND ws2.status = 'ACTIVE' AND ws2.start_time >= ? AND ws2.start_time < ? AND e2.deleted_at IS NULL AND e2.is_working = true AND ws2.employee_id IS NOT NULL)", startOfDay, endOfDay).
 		Where("(EXISTS (SELECT 1 FROM work_sessions ws WHERE ws.employee_id = employees.id AND ws.deleted_at IS NULL AND ws.status = 'COMPLETED' AND ws.start_time >= ? AND ws.start_time < ?) OR EXISTS (SELECT 1 FROM attendances a2 WHERE a2.employee_id = employees.id AND a2.date = ? AND a2.status = 'present'))", startOfDay, endOfDay, opDateStr)
 	if branchID != nil {
 		finishedQ = finishedQ.Where("employees.branch_id = ?", *branchID)
