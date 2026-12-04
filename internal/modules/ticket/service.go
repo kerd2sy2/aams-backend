@@ -226,22 +226,36 @@ func (s *supportTicketService) Update(ctx context.Context, id uuid.UUID, req Upd
 	}
 
 	now := time.Now().UTC()
-	newResolution := strings.TrimSpace(ticket.Resolution)
-	if newResolution != "" && newResolution != oldResolution {
+	replyText := ""
+	if req.ReplyMessage != nil && strings.TrimSpace(*req.ReplyMessage) != "" {
+		replyText = strings.TrimSpace(*req.ReplyMessage)
+		ticket.Resolution = replyText
+		// Auto-advance OPEN ticket to IN_PROGRESS when admin sends a reply without explicit status
+		if req.Status == nil && strings.EqualFold(oldStatus, "OPEN") {
+			ticket.Status = "IN_PROGRESS"
+		}
+	} else {
+		newResolution := strings.TrimSpace(ticket.Resolution)
+		if newResolution != "" && newResolution != oldResolution {
+			replyText = newResolution
+		}
+	}
+
+	if replyText != "" {
 		ticket.RepliedByName = actorName
 		ticket.RepliedAt = &now
 		ticket.HistoryLog = appendTicketHistory(ticket.HistoryLog, TicketHistoryStep{
 			Type:    "REPLY",
 			Title:   "رد الإدارة",
-			Details: newResolution,
+			Details: replyText,
 			By:      actorName,
 			At:      now.Format(time.RFC3339),
 		})
 	}
-	if req.Status != nil && strings.TrimSpace(*req.Status) != "" && strings.TrimSpace(*req.Status) != oldStatus {
+	if strings.TrimSpace(ticket.Status) != "" && strings.TrimSpace(ticket.Status) != oldStatus {
 		ticket.HistoryLog = appendTicketHistory(ticket.HistoryLog, TicketHistoryStep{
 			Type:    "STATUS",
-			Title:   fmt.Sprintf("تم تغيير الحالة إلى %s", ticketStatusArabic(*req.Status)),
+			Title:   fmt.Sprintf("تم تغيير الحالة إلى %s", ticketStatusArabic(ticket.Status)),
 			By:      actorName,
 			At:      now.Format(time.RFC3339),
 		})
@@ -251,20 +265,20 @@ func (s *supportTicketService) Update(ctx context.Context, id uuid.UUID, req Upd
 		return nil, err
 	}
 
-	if newResolution != "" && newResolution != oldResolution {
+	if replyText != "" {
 		if ticket.ViolationID != nil {
 			_ = s.repo.AppendViolationHistoryStep(
 				ctx,
 				*ticket.ViolationID,
 				"TICKET_REPLY",
 				"رد الإدارة على الاعتراض",
-				newResolution,
+				replyText,
 			)
 		}
 		if ticket.EmployeeID != nil && s.notifContract != nil {
 			empID := *ticket.EmployeeID
 			tNum := ticket.TicketNumber
-			reply := newResolution
+			reply := replyText
 			notifTitle := "رد الإدارة على شكواك"
 			notifType := "COMPLAINT"
 			if ticket.ViolationID != nil {
@@ -289,11 +303,12 @@ func (s *supportTicketService) Update(ctx context.Context, id uuid.UUID, req Upd
 		empID := *ticket.EmployeeID
 		tNum := ticket.TicketNumber
 		st := *req.Status
+		stAr := ticketStatusArabic(st)
 		safe.Go(func() {
 			s.notifContract.SendAsyncNotification(context.Background(), PushNotificationDTO{
 				TargetUserID: empID,
 				Title:        "تحديث حالة التذكرة",
-				Body:         fmt.Sprintf("تم تغيير حالة تذكرتك %s إلى %s", tNum, st),
+				Body:         fmt.Sprintf("تم تغيير حالة تذكرتك %s إلى %s", tNum, stAr),
 				Data: map[string]string{
 					"ticket_id": ticket.ID.String(),
 					"status":    st,

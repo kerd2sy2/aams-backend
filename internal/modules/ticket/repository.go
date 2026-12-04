@@ -40,13 +40,69 @@ func (r *gormSupportTicketRepository) Delete(ctx context.Context, id uuid.UUID) 
 	return r.db.WithContext(ctx).Delete(&SupportTicket{}, "id = ?", id).Error
 }
 
+func (r *gormSupportTicketRepository) hydrateEmployees(ctx context.Context, tickets []SupportTicket) {
+	idSet := make(map[uuid.UUID]struct{})
+	ids := make([]uuid.UUID, 0, len(tickets))
+	for i := range tickets {
+		if tickets[i].EmployeeID != nil && *tickets[i].EmployeeID != uuid.Nil {
+			if _, ok := idSet[*tickets[i].EmployeeID]; !ok {
+				idSet[*tickets[i].EmployeeID] = struct{}{}
+				ids = append(ids, *tickets[i].EmployeeID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+
+	var rows []struct {
+		ID               uuid.UUID `gorm:"column:id"`
+		Name             string    `gorm:"column:name"`
+		KeyNumber        string    `gorm:"column:key_number"`
+		Phone            string    `gorm:"column:phone"`
+		PersonalImage    string    `gorm:"column:personal_image"`
+		MotorcycleNumber string    `gorm:"column:motorcycle_number"`
+		BranchName       string    `gorm:"column:branch_name"`
+	}
+	if err := r.db.WithContext(ctx).Table("employees").
+		Select("employees.id, employees.name, employees.key_number, employees.phone, employees.personal_image, employees.motorcycle_number, COALESCE(branches.name, '') AS branch_name").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("employees.id IN ?", ids).
+		Scan(&rows).Error; err != nil {
+		return
+	}
+
+	empMap := make(map[uuid.UUID]*TicketEmployeeDTO, len(rows))
+	for _, row := range rows {
+		empMap[row.ID] = &TicketEmployeeDTO{
+			ID:               row.ID,
+			Name:             row.Name,
+			KeyNumber:        row.KeyNumber,
+			Phone:            row.Phone,
+			PersonalImage:    row.PersonalImage,
+			MotorcycleNumber: row.MotorcycleNumber,
+			BranchName:       row.BranchName,
+		}
+	}
+
+	for i := range tickets {
+		if tickets[i].EmployeeID != nil {
+			if emp, ok := empMap[*tickets[i].EmployeeID]; ok {
+				tickets[i].Employee = emp
+			}
+		}
+	}
+}
+
 func (r *gormSupportTicketRepository) FindByID(ctx context.Context, id uuid.UUID) (*SupportTicket, error) {
 	var ticket SupportTicket
 	err := r.db.WithContext(ctx).First(&ticket, "id = ?", id).Error
 	if err != nil {
 		return nil, err
 	}
-	return &ticket, nil
+	slice := []SupportTicket{ticket}
+	r.hydrateEmployees(ctx, slice)
+	return &slice[0], nil
 }
 
 func (r *gormSupportTicketRepository) FindAll(ctx context.Context, filter SupportTicketFilter) ([]SupportTicket, int64, error) {
@@ -71,8 +127,11 @@ func (r *gormSupportTicketRepository) FindAll(ctx context.Context, filter Suppor
 		q = q.Where("status = ?", filter.Status)
 	}
 	if filter.Search != "" {
-		s := "%" + filter.Search + "%"
-		q = q.Where("ticket_number LIKE ? OR subject LIKE ? OR description LIKE ?", s, s, s)
+		s := "%" + strings.TrimSpace(filter.Search) + "%"
+		q = q.Where(
+			"ticket_number ILIKE ? OR subject ILIKE ? OR description ILIKE ? OR employee_id IN (SELECT id FROM employees WHERE name ILIKE ? OR key_number ILIKE ?)",
+			s, s, s, s, s,
+		)
 	}
 
 	if err := q.Count(&total).Error; err != nil {
@@ -83,13 +142,19 @@ func (r *gormSupportTicketRepository) FindAll(ctx context.Context, filter Suppor
 	if page < 1 {
 		page = 1
 	}
-	limit := filter.PageSize
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = filter.PageSize
+	}
 	if limit < 1 || limit > 500 {
 		limit = 50
 	}
 	offset := (page - 1) * limit
 
 	err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&list).Error
+	if err == nil && len(list) > 0 {
+		r.hydrateEmployees(ctx, list)
+	}
 	return list, total, err
 }
 

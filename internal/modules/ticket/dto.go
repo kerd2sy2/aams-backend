@@ -18,12 +18,13 @@ type CreateSupportTicketRequest struct {
 }
 
 type UpdateSupportTicketRequest struct {
-	Subject     *string `json:"subject"`
-	Category    *string `json:"category"`
-	Priority    *string `json:"priority"`
-	Status      *string `json:"status"`
-	Description *string `json:"description"`
-	Resolution  *string `json:"resolution"`
+	Subject      *string `json:"subject"`
+	Category     *string `json:"category"`
+	Priority     *string `json:"priority"`
+	Status       *string `json:"status"`
+	Description  *string `json:"description"`
+	Resolution   *string `json:"resolution"`
+	ReplyMessage *string `json:"reply_message"`
 }
 
 type SupportTicketFilter struct {
