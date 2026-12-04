@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/xuri/excelize/v2"
 )
 
 type ReportService interface {
@@ -72,24 +74,124 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		return nil, err
 	}
 
-	buf := new(bytes.Buffer)
-	buf.WriteString("\xEF\xBB\xBF")
-	w := csv.NewWriter(buf)
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
 
-	_ = w.Write([]string{"المندوب", "الفرع", "التطبيق", "الدباب", "الطلبات", "المسافة (كم)", "الوقود", "مدة العمل", "الحالة"})
-	for _, e := range rep.Employees {
-		_ = w.Write([]string{
-			e.EmployeeName,
-			e.BranchName,
-			e.AppName,
-			e.MotorcycleNumber,
-			fmt.Sprintf("%d", e.OrdersCount),
-			fmt.Sprintf("%.1f", e.Distance),
-			fmt.Sprintf("%.1f", e.FuelCost),
-			e.WorkingDuration,
-			e.Status,
-		})
+	const sheet = "التقرير اليومي"
+	defaultSheet := f.GetSheetName(0)
+	_ = f.SetSheetName(defaultSheet, sheet)
+
+	rtl := true
+	_ = f.SetSheetView(sheet, 0, &excelize.ViewOptions{RightToLeft: &rtl})
+
+	titleStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 14, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#212121"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+	headerStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#E15200"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#D1D5DB", Style: 1},
+			{Type: "right", Color: "#D1D5DB", Style: 1},
+			{Type: "top", Color: "#D1D5DB", Style: 1},
+			{Type: "bottom", Color: "#D1D5DB", Style: 1},
+		},
+	})
+	cellStyle, _ := f.NewStyle(&excelize.Style{
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#E5E7EB", Style: 1},
+			{Type: "right", Color: "#E5E7EB", Style: 1},
+			{Type: "top", Color: "#E5E7EB", Style: 1},
+			{Type: "bottom", Color: "#E5E7EB", Style: 1},
+		},
+	})
+	totalStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#111827"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEF3C7"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "top", Color: "#9CA3AF", Style: 2},
+			{Type: "bottom", Color: "#9CA3AF", Style: 2},
+			{Type: "left", Color: "#D1D5DB", Style: 1},
+			{Type: "right", Color: "#D1D5DB", Style: 1},
+		},
+	})
+
+	// Title row
+	_ = f.MergeCell(sheet, "A1", "J1")
+	_ = f.SetCellValue(sheet, "A1", fmt.Sprintf("التقرير اليومي للعمليات — %s", rep.Date))
+	_ = f.SetCellStyle(sheet, "A1", "J1", titleStyle)
+	_ = f.SetRowHeight(sheet, 1, 30)
+
+	// Header row
+	headers := []string{"#", "المندوب", "الفرع", "التطبيق", "الدباب", "الطلبات", "المسافة (كم)", "الوقود (ر.س)", "مدة العمل", "الحالة"}
+	for i, h := range headers {
+		col, _ := excelize.ColumnNumberToName(i + 1)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("%s2", col), h)
 	}
-	w.Flush()
+	_ = f.SetCellStyle(sheet, "A2", "J2", headerStyle)
+	_ = f.SetRowHeight(sheet, 2, 24)
+
+	// Sort by orders descending (same as UI)
+	employees := make([]DailyEmployeeRow, len(rep.Employees))
+	copy(employees, rep.Employees)
+	sort.SliceStable(employees, func(i, j int) bool {
+		return employees[i].OrdersCount > employees[j].OrdersCount
+	})
+
+	statusAr := map[string]string{
+		"ACTIVE":    "نشط",
+		"COMPLETED": "مكتمل",
+		"CANCELLED": "ملغي",
+	}
+
+	rowIdx := 3
+	for idx, e := range employees {
+		st := statusAr[e.Status]
+		if st == "" {
+			st = e.Status
+		}
+		_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), idx+1)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("B%d", rowIdx), e.EmployeeName)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("C%d", rowIdx), e.BranchName)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("D%d", rowIdx), e.AppName)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), e.MotorcycleNumber)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), e.OrdersCount)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), e.Distance)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), e.FuelCost)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), e.WorkingDuration)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), st)
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("J%d", rowIdx), cellStyle)
+		_ = f.SetRowHeight(sheet, rowIdx, 20)
+		rowIdx++
+	}
+
+	// Totals row
+	_ = f.MergeCell(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("E%d", rowIdx))
+	_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("الإجمالي (%d مندوب)", len(employees)))
+	_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), rep.TotalOrders)
+	_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), rep.TotalKM)
+	_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), rep.TotalFuel)
+	_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), "")
+	_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), "")
+	_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("J%d", rowIdx), totalStyle)
+	_ = f.SetRowHeight(sheet, rowIdx, 24)
+
+	colWidths := map[string]float64{
+		"A": 6, "B": 28, "C": 16, "D": 15, "E": 14,
+		"F": 12, "G": 15, "H": 15, "I": 14, "J": 12,
+	}
+	for col, w := range colWidths {
+		_ = f.SetColWidth(sheet, col, col, w)
+	}
+
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		return nil, err
+	}
 	return buf.Bytes(), nil
 }

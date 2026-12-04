@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -244,6 +245,53 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	return resp, nil
 }
 
+// normalizeDailyApp resolves the canonical app key and Arabic display label from
+// work_session.application_type -> work_session.app_orders_json -> employee.application_type.
+// Never falls back to a numeric identifier code (like "12").
+func normalizeDailyApp(wsAppType, wsAppOrdersJSON, empAppType string) (string, string) {
+	candidates := []string{strings.TrimSpace(wsAppType)}
+
+	if trimmed := strings.TrimSpace(wsAppOrdersJSON); trimmed != "" {
+		var entries []struct {
+			AppType string `json:"app_type"`
+			AppName string `json:"app_name"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &entries); err == nil {
+			for _, e := range entries {
+				if v := strings.TrimSpace(e.AppType); v != "" {
+					candidates = append(candidates, v)
+				}
+				if v := strings.TrimSpace(e.AppName); v != "" {
+					candidates = append(candidates, v)
+				}
+			}
+		}
+	}
+
+	if v := strings.TrimSpace(empAppType); v != "" {
+		candidates = append(candidates, v)
+	}
+
+	for _, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		low := strings.ToLower(raw)
+		switch {
+		case strings.Contains(low, "keeta") || strings.Contains(raw, "كيتا"):
+			return "keeta", "كيتا"
+		case strings.Contains(low, "ninja") || strings.Contains(raw, "نينجا"):
+			return "ninja", "نينجا"
+		case strings.Contains(low, "hunger") || strings.Contains(raw, "هنجر") || strings.Contains(raw, "هنقر"):
+			return "hunger", "هنقرستيشن"
+		case strings.Contains(low, "toyou") || strings.Contains(low, "toyo") || strings.Contains(raw, "تو يو"):
+			return "toyou", "تو يو"
+		}
+	}
+
+	return "other", "عام"
+}
+
 func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr string, branchID *uuid.UUID) (*DailyReportResponse, error) {
 	resp := &DailyReportResponse{
 		Date:         dateStr,
@@ -253,10 +301,10 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 	}
 
 	query := r.db.WithContext(ctx).Table("work_sessions").
-		Select("work_sessions.*, employees.name as employee_name, employees.key_number, branches.name as branch_name").
+		Select("work_sessions.*, employees.name as employee_name, employees.key_number, employees.application_type as emp_application_type, branches.name as branch_name").
 		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
-		Where("work_sessions.deleted_at IS NULL")
+		Where("work_sessions.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
 
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	if t, err := time.ParseInLocation("2006-01-02", dateStr, riyadh); err == nil {
@@ -272,21 +320,23 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 	}
 
 	var rows []struct {
-		EmployeeID       string     `gorm:"column:employee_id"`
-		EmployeeName     string     `gorm:"column:employee_name"`
-		BranchName       string     `gorm:"column:branch_name"`
-		KeyNumber        string     `gorm:"column:key_number"`
-		ApplicationID    string     `gorm:"column:application_id"`
-		ApplicationType  string     `gorm:"column:application_type"`
-		MotorcycleNumber string     `gorm:"column:motorcycle_number"`
-		OrdersCount      int        `gorm:"column:orders_count"`
-		Distance         float64    `gorm:"column:distance"`
-		FuelCost         float64    `gorm:"column:fuel_cost"`
-		StartTime        time.Time  `gorm:"column:start_time"`
-		EndTime          *time.Time `gorm:"column:end_time"`
-		Status           string     `gorm:"column:status"`
-		ReviewNotes      string     `gorm:"column:review_notes"`
-		IsReviewed       bool       `gorm:"column:is_reviewed"`
+		EmployeeID         string     `gorm:"column:employee_id"`
+		EmployeeName       string     `gorm:"column:employee_name"`
+		BranchName         string     `gorm:"column:branch_name"`
+		KeyNumber          string     `gorm:"column:key_number"`
+		ApplicationID      string     `gorm:"column:application_id"`
+		ApplicationType    string     `gorm:"column:application_type"`
+		AppOrdersJSON      string     `gorm:"column:app_orders_json"`
+		EmpApplicationType string     `gorm:"column:emp_application_type"`
+		MotorcycleNumber   string     `gorm:"column:motorcycle_number"`
+		OrdersCount        int        `gorm:"column:orders_count"`
+		Distance           float64    `gorm:"column:distance"`
+		FuelCost           float64    `gorm:"column:fuel_cost"`
+		StartTime          time.Time  `gorm:"column:start_time"`
+		EndTime            *time.Time `gorm:"column:end_time"`
+		Status             string     `gorm:"column:status"`
+		ReviewNotes        string     `gorm:"column:review_notes"`
+		IsReviewed         bool       `gorm:"column:is_reviewed"`
 	}
 
 	if err := query.Scan(&rows).Error; err != nil {
@@ -295,12 +345,6 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 
 	appSummaryMap := make(map[string]*DailyAppSummary)
 	appDriversMap := make(map[string]map[string]bool)
-	appMap := map[string]string{
-		"ninja":  "نينجا",
-		"keeta":  "كيتا",
-		"hunger": "هنجر",
-		"toyou":  "تو يو",
-	}
 
 	for _, row := range rows {
 		resp.TotalOrders += row.OrdersCount
@@ -314,21 +358,14 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 			dur = fmt.Sprintf("%.1f ساعة", d.Hours())
 		}
 
-		appType := strings.ToLower(strings.TrimSpace(row.ApplicationType))
-		appName := appMap[appType]
-		if appName == "" {
-			appName = row.ApplicationID
-		}
-		if appName == "" {
-			appName = row.ApplicationType
-		}
+		appType, appName := normalizeDailyApp(row.ApplicationType, row.AppOrdersJSON, row.EmpApplicationType)
 
 		empRow := DailyEmployeeRow{
 			EmployeeID:       row.EmployeeID,
 			EmployeeName:     row.EmployeeName,
 			BranchName:       row.BranchName,
 			KeyNumber:        row.KeyNumber,
-			AppType:          row.ApplicationType,
+			AppType:          appType,
 			AppName:          appName,
 			MotorcycleNumber: row.MotorcycleNumber,
 			SessionsCount:    1,
@@ -345,9 +382,6 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 		}
 		resp.Employees = append(resp.Employees, empRow)
 
-		if appType == "" {
-			appType = "other"
-		}
 		if _, ok := appSummaryMap[appType]; !ok {
 			appSummaryMap[appType] = &DailyAppSummary{
 				AppType: appType,

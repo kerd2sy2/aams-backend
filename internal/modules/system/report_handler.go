@@ -96,14 +96,17 @@ func (h *ReportHandler) GetDailyReport(c *gin.Context) {
 
 func (h *ReportHandler) ExportDailyReport(c *gin.Context) {
 	dateStr := c.Query("date")
+	if dateStr == "" {
+		dateStr = time.Now().Format("2006-01-02")
+	}
 	branchID := getBranchID(c)
 
-	csvData, err := h.svc.ExportDailyReport(c.Request.Context(), dateStr, branchID)
+	xlsxData, err := h.svc.ExportDailyReport(c.Request.Context(), dateStr, branchID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل تصدير التقرير اليومي"})
 		return
 	}
 
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=daily_report_%s.csv", dateStr))
-	c.Data(http.StatusOK, "text/csv; charset=utf-8", csvData)
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"daily_report_%s.xlsx\"", dateStr))
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsxData)
 }
