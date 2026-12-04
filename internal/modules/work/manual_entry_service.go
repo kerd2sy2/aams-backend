@@ -2,15 +2,58 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-
 )
+
+func normalizeManualAppTypeKey(raw string) string {
+	clean := strings.TrimSpace(raw)
+	upper := strings.ToUpper(clean)
+	switch {
+	case strings.Contains(upper, "KEETA") || strings.Contains(clean, "كيتا"):
+		return "keeta"
+	case strings.Contains(upper, "NINJA") || strings.Contains(clean, "نينجا"):
+		return "ninja"
+	case strings.Contains(upper, "HUNGER") || strings.Contains(clean, "هنجر") || strings.Contains(clean, "هنقر"):
+		return "hungerstation"
+	case strings.Contains(upper, "TOYOU") || strings.Contains(upper, "TOYO") || strings.Contains(clean, "تو يو"):
+		return "toyou"
+	default:
+		return strings.ToLower(clean)
+	}
+}
+
+func buildSingleAppOrdersJSON(appType, appID string, ordersCount int) string {
+	normType := normalizeManualAppTypeKey(appType)
+	cleanID := strings.TrimSpace(appID)
+	if normType == "" && cleanID == "" {
+		return ""
+	}
+	if ordersCount < 0 {
+		ordersCount = 0
+	}
+	payload := []struct {
+		AppType     string `json:"app_type"`
+		AppID       string `json:"app_id,omitempty"`
+		OrdersCount int    `json:"orders_count"`
+	}{
+		{
+			AppType:     normType,
+			AppID:       cleanID,
+			OrdersCount: ordersCount,
+		},
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
 
 func (s *workService) SaveManualEntries(
 	ctx context.Context,
@@ -93,7 +136,6 @@ func (s *workService) SaveManualEntries(
 				}
 
 				existing.OrdersCount = item.OrdersCount
-				reconcileAppOrdersJSON(existing, item.OrdersCount)
 				existing.Distance = distance
 				existing.FuelCost = item.FuelCost
 				if startKM > 0 {
@@ -102,12 +144,19 @@ func (s *workService) SaveManualEntries(
 				if endKM > 0 {
 					existing.EndKM = endKM
 				}
-				// Only update identifier/app on an existing session if explicitly provided for this row
+				// Update identifier/app AND keep app_orders_json in sync so mobile app immediately reflects the change
 				if explicitAppID != "" {
 					existing.ApplicationID = explicitAppID
 				}
 				if explicitAppType != "" {
 					existing.ApplicationType = explicitAppType
+				}
+				if explicitAppType != "" || explicitAppID != "" {
+					if synced := buildSingleAppOrdersJSON(existing.ApplicationType, existing.ApplicationID, item.OrdersCount); synced != "" {
+						existing.AppOrdersJSON = synced
+					}
+				} else {
+					reconcileAppOrdersJSON(existing, item.OrdersCount)
 				}
 				existing.Notes = noteText
 				existing.IsReviewed = true
@@ -151,7 +200,6 @@ func (s *workService) SaveManualEntries(
 				// Convert the same-day ACTIVE session directly into COMPLETED + Reviewed
 				sameDayActive.EndTime = &endTime
 				sameDayActive.OrdersCount = item.OrdersCount
-				reconcileAppOrdersJSON(sameDayActive, item.OrdersCount)
 				sameDayActive.Distance = distance
 				sameDayActive.FuelCost = item.FuelCost
 				if startKM > 0 {
@@ -169,6 +217,13 @@ func (s *workService) SaveManualEntries(
 					sameDayActive.ApplicationType = explicitAppType
 				} else if sameDayActive.ApplicationType == "" {
 					sameDayActive.ApplicationType = defaultAppType
+				}
+				if explicitAppType != "" || explicitAppID != "" || sameDayActive.AppOrdersJSON == "" {
+					if synced := buildSingleAppOrdersJSON(sameDayActive.ApplicationType, sameDayActive.ApplicationID, item.OrdersCount); synced != "" {
+						sameDayActive.AppOrdersJSON = synced
+					}
+				} else {
+					reconcileAppOrdersJSON(sameDayActive, item.OrdersCount)
 				}
 				sameDayActive.Status = "COMPLETED"
 				sameDayActive.IsReviewed = true
@@ -200,6 +255,7 @@ func (s *workService) SaveManualEntries(
 					FuelCost:             item.FuelCost,
 					ApplicationID:        defaultAppID,
 					ApplicationType:      defaultAppType,
+					AppOrdersJSON:        buildSingleAppOrdersJSON(defaultAppType, defaultAppID, item.OrdersCount),
 					VehicleType:          emp.VehicleType,
 					MotorcycleNumber:     emp.MotorcycleNumber,
 					Status:               "COMPLETED",
