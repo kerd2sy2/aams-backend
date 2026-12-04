@@ -10,11 +10,12 @@ import (
 
 // Branch model
 type Branch struct {
-	ID        uuid.UUID      `gorm:"type:char(36);primary_key" json:"id"`
-	Name      string         `gorm:"type:varchar(100);not null;uniqueIndex" json:"name"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+	ID            uuid.UUID      `gorm:"type:char(36);primary_key" json:"id"`
+	Name          string         `gorm:"type:varchar(100);not null;uniqueIndex" json:"name"`
+	EmployeeCount int64          `gorm:"-" json:"employee_count"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (b *Branch) BeforeCreate(tx *gorm.DB) error {
