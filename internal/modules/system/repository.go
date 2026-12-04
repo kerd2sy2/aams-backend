@@ -2,7 +2,6 @@ package system
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -22,23 +21,13 @@ type SystemRepository interface {
 	GetSettingByKey(ctx context.Context, key string) (*AppSetting, error)
 	UpsertSetting(ctx context.Context, setting *AppSetting) error
 
-	// Notifications & Broadcasts
+	// Notifications
 	FindNotificationsByAdmin(ctx context.Context, adminID uuid.UUID, branchID *uuid.UUID, status string, portal string) ([]Notification, error)
 	FindNotificationsByEmployee(ctx context.Context, empID uuid.UUID, status string, portal string) ([]Notification, error)
 	MarkNotificationAsRead(ctx context.Context, id uuid.UUID, adminID uuid.UUID) error
 	MarkAllNotificationsAsRead(ctx context.Context, adminID uuid.UUID) error
 	ClearAllNotifications(ctx context.Context, actorID uuid.UUID) error
 	CreateNotification(ctx context.Context, notif *Notification) error
-	CreateBroadcast(ctx context.Context, broadcast *BroadcastNotification) error
-	FindBroadcasts(ctx context.Context, branchID *uuid.UUID, limit, offset int) ([]BroadcastNotification, int64, error)
-	FindBroadcastByID(ctx context.Context, id uuid.UUID) (*BroadcastNotification, error)
-	DeleteBroadcast(ctx context.Context, id uuid.UUID) error
-	FindBroadcastsForEmployee(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, registeredAt time.Time, limit int) ([]BroadcastItemDTO, error)
-	FindUnreadBroadcastsForEmployee(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, registeredAt time.Time) ([]BroadcastItemDTO, error)
-	MarkEmployeeBroadcastRead(ctx context.Context, empID uuid.UUID, broadcastID uuid.UUID) error
-	MarkAllEmployeeBroadcastsRead(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, registeredAt time.Time) error
-	SubmitVote(ctx context.Context, vote *BroadcastVote) error
-	FindVotesForBroadcast(ctx context.Context, broadcastID uuid.UUID) ([]BroadcastVoteItemDTO, error)
 	UpdateEmployeePushToken(ctx context.Context, empID uuid.UUID, token, language string) error
 
 	// Archive

@@ -27,8 +27,6 @@ var testAccountCleanupTables = []string{
 	"scratch_rewards",
 	"notifications",
 	"notifications_archive",
-	"broadcast_reads",
-	"broadcast_votes",
 	"operation_videos",
 	"otp_requests",
 	"plate_training_data",

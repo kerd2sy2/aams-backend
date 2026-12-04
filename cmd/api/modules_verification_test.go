@@ -83,9 +83,6 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		&target.ImportBatch{},
 		&system.AppSetting{},
 		&system.Notification{},
-		&system.BroadcastNotification{},
-		&system.BroadcastRead{},
-		&system.BroadcastVote{},
 		&work.WorkSession{},
 		&operation_video.OperationVideo{},
 	)

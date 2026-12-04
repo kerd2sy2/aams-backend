@@ -97,11 +97,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.PUT("/notifications/:id/read", m.NotificationHandler.MarkAsRead)
 	rg.DELETE("/notifications/clear-all", m.NotificationHandler.ClearAll)
 
-	// Broadcast & Survey Notifications - Sending/deleting restricted to Management/Supervisors
-	rg.POST("/notifications/broadcast", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.NotificationHandler.SendBroadcast)
-	rg.GET("/notifications/broadcasts", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.NotificationHandler.GetBroadcasts)
-	rg.DELETE("/notifications/broadcasts/:id", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.NotificationHandler.DeleteBroadcast)
-	rg.GET("/notifications/broadcasts/:id/votes", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "SUPERVISOR"), m.NotificationHandler.GetBroadcastVotes)
+	// Legacy mobile broadcast polling stubs (feature retired; return empty 200 so existing mobile builds never error)
 	rg.GET("/notifications/employee/broadcasts", m.NotificationHandler.GetEmployeeBroadcasts)
 	rg.GET("/notifications/employee/unread", m.NotificationHandler.GetEmployeeUnreadBroadcasts)
 	rg.POST("/notifications/employee/read/:id", m.NotificationHandler.MarkEmployeeBroadcastRead)
