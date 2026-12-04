@@ -59,7 +59,9 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	startOfDay, endOfDay := getOperationalWindow(now)
 	opDateStr := startOfDay.Format("2006-01-02")
 
-	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA')) AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE') AND COALESCE(employees.is_test_account, false) = false"
+	const driverRoleWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA')) AND COALESCE(employees.is_test_account, false) = false"
+	const driverOnlyWhere = driverRoleWhere + " AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE')"
+	const driverForceWhere = driverRoleWhere + " AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) IN ('ACTIVE', 'SICK_LEAVE'))"
 
 	resp := &DashboardStatsResponse{
 		DistanceChart:    make([]ChartDataPoint, 0),
@@ -68,15 +70,28 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 		LatestActivities: make([]AuditLogResponse, 0),
 	}
 
-	// 1. Driver counts (drivers only — matches /dashboard/attendance)
+	// 1. Driver force counts (active + sick_leave so management sees full force & sick breakdown)
 	empQuery := r.db.WithContext(ctx).Table("employees").
 		Where("employees.deleted_at IS NULL").
-		Where(driverOnlyWhere)
+		Where(driverForceWhere)
 	if branchID != nil {
 		empQuery = empQuery.Where("employees.branch_id = ?", *branchID)
 	}
 	empQuery.Count(&resp.TotalEmployees)
 	empQuery.Where("employees.is_working = ?", true).Count(&resp.ActiveEmployees)
+
+	// Sick drivers: either work_status = 'SICK_LEAVE' OR marked sick in today's attendance (and not currently working/finished)
+	sickQ := r.db.WithContext(ctx).Table("employees").
+		Where("employees.deleted_at IS NULL").
+		Where(driverForceWhere).
+		Where(
+			"(UPPER(employees.work_status) = 'SICK_LEAVE' OR EXISTS (SELECT 1 FROM attendances a WHERE a.employee_id = employees.id AND a.date = ? AND (LOWER(a.status) = 'sick' OR (LOWER(a.status) <> 'present' AND (a.note ILIKE '%مريض%' OR a.note ILIKE '%مرض%')))))",
+			opDateStr,
+		)
+	if branchID != nil {
+		sickQ = sickQ.Where("employees.branch_id = ?", *branchID)
+	}
+	sickQ.Count(&resp.SickEmployees)
 
 	// 2. Vehicle counts
 	vehQuery := r.db.WithContext(ctx).Table("vehicles").Where("deleted_at IS NULL")

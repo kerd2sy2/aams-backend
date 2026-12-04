@@ -13,6 +13,7 @@ type DashboardStatsResponse struct {
 	TodayEmployees    int64              `json:"today_employees"`
 	WorkingEmployees  int64              `json:"working_employees"`
 	FinishedEmployees int64              `json:"finished_employees"`
+	SickEmployees     int64              `json:"sick_employees"`
 	ActiveEmployees   int64              `json:"active_employees"`
 	TotalMotorcycles  int64              `json:"total_motorcycles"`
 	ActiveMotorcycles int64              `json:"active_motorcycles"`
