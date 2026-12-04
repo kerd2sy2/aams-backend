@@ -94,6 +94,9 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 	if filter.Search != "" {
 		s := "%" + strings.ToLower(filter.Search) + "%"
 		q = q.Where("LOWER(name) LIKE ? OR national_id LIKE ? OR phone LIKE ? OR employee_number LIKE ? OR application_id LIKE ?", s, s, s, s, s)
+	} else {
+		// Exclude test/demo accounts from default real employee listings & counts (still reachable via direct URL or search)
+		q = q.Where("COALESCE(is_test_account, false) = false")
 	}
 	if filter.ApplicationID != "" {
 		q = q.Where("application_id = ?", filter.ApplicationID)
@@ -201,7 +204,7 @@ func (r *gormEmployeeRepository) Search(ctx context.Context, query string, branc
 
 func (r *gormEmployeeRepository) GetWorkingEmployees(ctx context.Context, branchID *uuid.UUID) ([]Employee, error) {
 	var emps []Employee
-	q := r.db.WithContext(ctx).Where("is_working = ? AND (job_role = 'DRIVER' OR role_name = 'DRIVER' OR (job_role NOT IN ('SUPERVISOR', 'ADMIN', 'SUPER_ADMIN') AND role_name NOT IN ('SUPERVISOR', 'ADMIN', 'SUPER_ADMIN')))", true)
+	q := r.db.WithContext(ctx).Where("is_working = ? AND COALESCE(is_test_account, false) = false AND (job_role = 'DRIVER' OR role_name = 'DRIVER' OR (job_role NOT IN ('SUPERVISOR', 'ADMIN', 'SUPER_ADMIN') AND role_name NOT IN ('SUPERVISOR', 'ADMIN', 'SUPER_ADMIN')))", true)
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("branch_id = ?", *branchID)
 	}

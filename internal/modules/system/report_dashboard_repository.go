@@ -59,7 +59,7 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	startOfDay, endOfDay := getOperationalWindow(now)
 	opDateStr := startOfDay.Format("2006-01-02")
 
-	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA')) AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE')"
+	const driverOnlyWhere = "(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER') AND (employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA')) AND (employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE') AND COALESCE(employees.is_test_account, false) = false"
 
 	resp := &DashboardStatsResponse{
 		DistanceChart:    make([]ChartDataPoint, 0),
@@ -86,12 +86,13 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	vehQuery.Count(&resp.TotalMotorcycles)
 	vehQuery.Where("status = ?", "WORKING").Count(&resp.ActiveMotorcycles)
 
-	// 3. Work sessions base query helper
+	// 3. Work sessions base query helper (always excludes test/demo accounts)
 	baseQuery := func() *gorm.DB {
-		q := r.db.WithContext(ctx).Table("work_sessions").Where("work_sessions.deleted_at IS NULL")
+		q := r.db.WithContext(ctx).Table("work_sessions").
+			Joins("JOIN employees ON employees.id = work_sessions.employee_id").
+			Where("work_sessions.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
 		if branchID != nil {
-			q = q.Joins("JOIN employees ON employees.id = work_sessions.employee_id").
-				Where("employees.branch_id = ?", *branchID)
+			q = q.Where("employees.branch_id = ?", *branchID)
 		}
 		return q
 	}
@@ -163,11 +164,11 @@ func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *
 	var aggSessions []sessionAgg
 	chartQ := r.db.WithContext(ctx).Table("work_sessions").
 		Select("work_sessions.start_time, work_sessions.distance, work_sessions.orders_count, work_sessions.fuel_cost, work_sessions.is_reviewed").
-		Where("work_sessions.deleted_at IS NULL").
+		Joins("JOIN employees ON employees.id = work_sessions.employee_id").
+		Where("work_sessions.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false").
 		Where("work_sessions.start_time >= ?", firstOfMonth)
 	if branchID != nil {
-		chartQ = chartQ.Joins("JOIN employees ON employees.id = work_sessions.employee_id").
-			Where("employees.branch_id = ?", *branchID)
+		chartQ = chartQ.Where("employees.branch_id = ?", *branchID)
 	}
 	chartQ.Scan(&aggSessions)
 

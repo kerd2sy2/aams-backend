@@ -181,6 +181,8 @@ func main() {
 		rewardsModule.RegisterRoutes(isolatedModuleGroup(protected, "rewards", 20*time.Second))
 	}
 
+	stopTestAccountCleanup := system.StartTestAccountCleanupWorker(db)
+
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      r,
@@ -203,6 +205,7 @@ func main() {
 
 	backupSvc.Stop()
 	driveMediaSvc.Stop()
+	stopTestAccountCleanup()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
