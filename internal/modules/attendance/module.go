@@ -65,7 +65,8 @@ func (f *gormEmployeeFinder) FindDailyWorkActivity(ctx context.Context, date str
 	if err != nil {
 		return nil, err
 	}
-	startOfDay := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 0, 0, 0, 0, riyadh)
+	// Operational day cutoff: 04:30 AM Asia/Riyadh [date 04:30 -> next day 04:30)
+	startOfDay := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 4, 30, 0, 0, riyadh)
 	endOfDay := startOfDay.AddDate(0, 0, 1)
 
 	var rows []struct {

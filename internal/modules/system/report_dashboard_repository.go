@@ -23,23 +23,23 @@ var (
 )
 
 // getOperationalWindow returns the start and end of the current operational business day.
-// The operational day cut-off is 06:00 AM (Asia/Riyadh timezone): [06:00 AM -> next day 06:00 AM).
+// The operational day cut-off is 04:30 AM (Asia/Riyadh timezone): [04:30 AM -> next day 04:30 AM).
 func getOperationalWindow(t time.Time) (time.Time, time.Time) {
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	now := t.In(riyadh)
-	cutoffHour := 6
+	cutoffMinutes := 4*60 + 30
 
 	var start time.Time
 	var end time.Time
 
-	if now.Hour() < cutoffHour {
+	if now.Hour()*60+now.Minute() < cutoffMinutes {
 		yesterday := now.AddDate(0, 0, -1)
-		start = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), cutoffHour, 0, 0, 0, riyadh)
-		end = time.Date(now.Year(), now.Month(), now.Day(), cutoffHour, 0, 0, 0, riyadh)
+		start = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 4, 30, 0, 0, riyadh)
+		end = time.Date(now.Year(), now.Month(), now.Day(), 4, 30, 0, 0, riyadh)
 	} else {
 		tomorrow := now.AddDate(0, 0, 1)
-		start = time.Date(now.Year(), now.Month(), now.Day(), cutoffHour, 0, 0, 0, riyadh)
-		end = time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), cutoffHour, 0, 0, 0, riyadh)
+		start = time.Date(now.Year(), now.Month(), now.Day(), 4, 30, 0, 0, riyadh)
+		end = time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 4, 30, 0, 0, riyadh)
 	}
 	return start, end
 }
@@ -308,7 +308,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	if t, err := time.ParseInLocation("2006-01-02", dateStr, riyadh); err == nil {
-		startOfDay := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, riyadh)
+		startOfDay := time.Date(t.Year(), t.Month(), t.Day(), 4, 30, 0, 0, riyadh)
 		endOfDay := startOfDay.Add(24 * time.Hour)
 		query = query.Where("work_sessions.start_time >= ? AND work_sessions.start_time < ?", startOfDay, endOfDay)
 	} else {

@@ -225,6 +225,28 @@ func (s *workService) EndWork(ctx context.Context, req EndWorkRequest, reviewerI
 
 	now := time.Now()
 	session.EndTime = &now
+
+	// Optional backdate to yesterday (only yesterday allowed) when a driver forgot to open
+	// their shift the previous day and opens+closes a quick shift right after midnight.
+	if targetDate := strings.TrimSpace(req.RecordForDate); targetDate != "" {
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		nowRiyadh := now.In(riyadh)
+		yesterday := nowRiyadh.AddDate(0, 0, -1)
+		yesterdayStr := yesterday.Format("2006-01-02")
+		if targetDate == yesterdayStr {
+			backStart := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 55, 0, 0, riyadh)
+			backEnd := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 59, 0, 0, riyadh)
+			session.StartTime = backStart
+			session.EndTime = &backEnd
+			backdateNote := fmt.Sprintf("تسجيل متأخر عن يوم %s (نسيان فتح الوردية)", yesterdayStr)
+			if strings.TrimSpace(req.Notes) == "" {
+				req.Notes = backdateNote
+			} else if !strings.Contains(req.Notes, backdateNote) {
+				req.Notes = strings.TrimSpace(req.Notes) + " | " + backdateNote
+			}
+		}
+	}
+
 	session.EndKM = req.EndKM
 	session.Distance = session.PriorDistance + distance
 	session.OrdersCount = req.OrdersCount

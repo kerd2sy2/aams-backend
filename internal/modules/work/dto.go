@@ -70,6 +70,7 @@ type EndWorkRequest struct {
 	Notes           string         `json:"notes"`
 	IsReviewed      *bool          `json:"is_reviewed"`
 	ReviewNotes     string         `json:"review_notes"`
+	RecordForDate   string         `json:"record_for_date,omitempty"`
 }
 
 type ReviewWorkSessionRequest struct {

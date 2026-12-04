@@ -127,7 +127,11 @@ func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, empl
 func (s *attendanceService) GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error) {
 	if date == "" {
 		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		date = time.Now().In(riyadh).Format("2006-01-02")
+		nowRiyadh := time.Now().In(riyadh)
+		if nowRiyadh.Hour()*60+nowRiyadh.Minute() < 4*60+30 {
+			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
+		}
+		date = nowRiyadh.Format("2006-01-02")
 	}
 
 	emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
@@ -234,7 +238,11 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error) {
 	if date == "" {
 		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		date = time.Now().In(riyadh).Format("2006-01-02")
+		nowRiyadh := time.Now().In(riyadh)
+		if nowRiyadh.Hour()*60+nowRiyadh.Minute() < 4*60+30 {
+			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
+		}
+		date = nowRiyadh.Format("2006-01-02")
 	}
 
 	attendance := &Attendance{
