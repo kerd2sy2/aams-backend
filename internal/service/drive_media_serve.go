@@ -37,7 +37,7 @@ func (s *DriveMediaService) getRAM(key string) (ramCacheEntry, bool) {
 }
 
 func (s *DriveMediaService) putRAM(key string, data []byte, contentType string) {
-	if int64(len(data)) > 2*1024*1024 {
+	if int64(len(data)) > 5*1024*1024 {
 		return
 	}
 	s.ramMu.Lock()

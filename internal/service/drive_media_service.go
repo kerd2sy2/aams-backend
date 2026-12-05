@@ -106,6 +106,12 @@ func NewDriveMediaService(db *gorm.DB, uploadsDir string) *DriveMediaService {
 		}
 	}
 
+	transport := &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+	}
+
 	svc := &DriveMediaService{
 		db:          db,
 		uploadsDir:  uploadsDir,
@@ -113,10 +119,10 @@ func NewDriveMediaService(db *gorm.DB, uploadsDir string) *DriveMediaService {
 		serveURL:    serveURL,
 		enabled:     enabled,
 		minAge:      time.Duration(minAgeSec) * time.Second,
-		httpClient:  &http.Client{Timeout: 60 * time.Second},
+		httpClient:  &http.Client{Timeout: 60 * time.Second, Transport: transport},
 		stopCh:      make(chan struct{}),
 		ramEntries:  make(map[string]ramCacheEntry),
-		ramMaxBytes: 64 * 1024 * 1024, // 64MB pure-RAM cache (0 bytes on disk)
+		ramMaxBytes: 256 * 1024 * 1024, // 256MB hot-media RAM cache
 	}
 
 	if db != nil {
