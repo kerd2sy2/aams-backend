@@ -126,12 +126,16 @@ func (r *gormSystemRepository) computeDashboardStats(ctx context.Context, branch
 	empQuery.Count(&resp.TotalEmployees)
 	empQuery.Where("employees.is_working = ?", true).Count(&resp.ActiveEmployees)
 
-	// Sick drivers: either work_status = 'SICK_LEAVE' OR marked sick in today's attendance
+	// Sick drivers: either work_status = 'SICK_LEAVE' OR marked sick (sick / sick_with_report / sick_without_report) in today's attendance
+	noteLike := "LIKE"
+	if isPostgres {
+		noteLike = "ILIKE"
+	}
 	sickQ := r.db.WithContext(ctx).Table("employees").
 		Where("employees.deleted_at IS NULL").
 		Where(driverForceWhere).
 		Where(
-			"(UPPER(employees.work_status) = 'SICK_LEAVE' OR EXISTS (SELECT 1 FROM attendances a WHERE a.employee_id = employees.id AND a.date = ? AND (LOWER(a.status) = 'sick' OR (LOWER(a.status) <> 'present' AND (a.note ILIKE '%مريض%' OR a.note ILIKE '%مرض%')))))",
+			"(UPPER(employees.work_status) = 'SICK_LEAVE' OR EXISTS (SELECT 1 FROM attendances a WHERE a.employee_id = employees.id AND a.date = ? AND (LOWER(a.status) LIKE 'sick%' OR (LOWER(a.status) <> 'present' AND (a.note "+noteLike+" '%مريض%' OR a.note "+noteLike+" '%مرض%')))))",
 			opDateStr,
 		)
 	if branchID != nil {
