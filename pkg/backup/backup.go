@@ -73,7 +73,7 @@ func (s *Service) Stop() {
 // dump creates a single pg_dump custom-format backup.
 func (s *Service) dump() {
 	timestamp := time.Now().Format("2006-01-02_15-04-05")
-	backupName := fmt.Sprintf("delivery_db_%s.dump", timestamp)
+	backupName := fmt.Sprintf("aams_db_%s.dump", timestamp)
 	backupPath := filepath.Join(s.backupDir, backupName)
 
 	args := []string{

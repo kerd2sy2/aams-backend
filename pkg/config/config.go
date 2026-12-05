@@ -45,7 +45,7 @@ func LoadConfig() *Config {
 	dbPort := getEnv("DB_PORT", "5432")
 	dbUser := getEnv("DB_USER", "postgres")
 	dbPassword := getEnv("DB_PASSWORD", "")
-	dbName := getEnv("DB_NAME", "delivery_db")
+	dbName := getEnv("DB_NAME", "aams_db")
 	dbSSLMode := getEnv("DB_SSLMODE", "disable")
 	jwtSecret := getEnv("JWT_SECRET", "")
 	jwtRefreshSecret := getEnv("JWT_REFRESH_SECRET", "")
