@@ -18,7 +18,7 @@ type NotificationService interface {
 	GetMyNotifications(ctx context.Context, adminID uuid.UUID, branchID *uuid.UUID, status string, portal string) ([]Notification, error)
 	GetEmployeePersonalNotifications(ctx context.Context, empID uuid.UUID, status string, portal string) ([]Notification, error)
 	MarkAllAsRead(ctx context.Context, adminID uuid.UUID) error
-	MarkAsRead(ctx context.Context, id uuid.UUID, adminID uuid.UUID) error
+	MarkAsRead(ctx context.Context, id uuid.UUID, actorID uuid.UUID, branchID *uuid.UUID) error
 	ClearAll(ctx context.Context, actorID uuid.UUID) error
 	SaveEmployeePushToken(ctx context.Context, empID uuid.UUID, req PushTokenRequest) error
 	GetNotificationPreferences(ctx context.Context, actorID uuid.UUID) (NotificationPreferences, error)
@@ -63,8 +63,8 @@ func (s *notificationService) MarkAllAsRead(ctx context.Context, adminID uuid.UU
 	return s.repo.MarkAllNotificationsAsRead(ctx, adminID)
 }
 
-func (s *notificationService) MarkAsRead(ctx context.Context, id uuid.UUID, adminID uuid.UUID) error {
-	return s.repo.MarkNotificationAsRead(ctx, id, adminID)
+func (s *notificationService) MarkAsRead(ctx context.Context, id uuid.UUID, actorID uuid.UUID, branchID *uuid.UUID) error {
+	return s.repo.MarkNotificationAsRead(ctx, id, actorID, branchID)
 }
 
 func (s *notificationService) SaveEmployeePushToken(ctx context.Context, empID uuid.UUID, req PushTokenRequest) error {

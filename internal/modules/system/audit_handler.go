@@ -17,9 +17,22 @@ func NewAuditHandler(svc AuditService) *AuditHandler {
 }
 
 func (h *AuditHandler) GetLogs(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	branchID := getBranchID(c)
+	if page <= 0 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 200 {
+		limit = 200
+	}
 
 	logs, total, err := h.svc.GetLogs(c.Request.Context(), branchID, page, limit)
 	if err != nil {
@@ -36,7 +49,15 @@ func (h *AuditHandler) GetLogs(c *gin.Context) {
 }
 
 func (h *AuditHandler) ClearLogs(c *gin.Context) {
-	branchID := getBranchID(c)
+	scope, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	if !scope.IsGlobal && branchID == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الفرع غير محدد"})
+		return
+	}
 	if err := h.svc.ClearLogs(c.Request.Context(), branchID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل مسح السجلات"})
 		return
@@ -45,14 +66,20 @@ func (h *AuditHandler) ClearLogs(c *gin.Context) {
 }
 
 func (h *AuditHandler) BulkDeleteLogs(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var req BulkDeleteAuditLogsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرفات غير صالحة"})
 		return
 	}
 
-	if err := h.svc.BulkDeleteLogs(c.Request.Context(), req.IDs); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل حذف السجلات"})
+	if err := h.svc.BulkDeleteLogs(c.Request.Context(), req.IDs, branchID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -60,6 +87,12 @@ func (h *AuditHandler) BulkDeleteLogs(c *gin.Context) {
 }
 
 func (h *AuditHandler) DeleteLog(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -67,8 +100,8 @@ func (h *AuditHandler) DeleteLog(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.DeleteLog(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل حذف السجل"})
+	if err := h.svc.DeleteLog(c.Request.Context(), id, branchID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 

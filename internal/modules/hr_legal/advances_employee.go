@@ -63,41 +63,6 @@ func isAdvanceInMonth(inv Investigation, monthKey string) bool {
 	return inv.CreatedAt.In(time.Local).Format("2006-01") == monthKey
 }
 
-func (r *gormHRLegalRepository) FindDefaultAdminForBranch(ctx context.Context, branchID *uuid.UUID) (uuid.UUID, error) {
-	var row struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
-	if branchID != nil && *branchID != uuid.Nil {
-		if err := r.db.WithContext(ctx).
-			Table("admins").
-			Select("id").
-			Where("deleted_at IS NULL AND branch_id = ?", *branchID).
-			Order("created_at ASC").
-			First(&row).Error; err == nil && row.ID != uuid.Nil {
-			return row.ID, nil
-		}
-	}
-	if err := r.db.WithContext(ctx).
-		Table("admins").
-		Select("id").
-		Where("deleted_at IS NULL").
-		Order("CASE WHEN UPPER(role) = 'SUPER_ADMIN' THEN 0 WHEN UPPER(role) = 'ADMIN' THEN 1 ELSE 2 END, created_at ASC").
-		First(&row).Error; err == nil && row.ID != uuid.Nil {
-		return row.ID, nil
-	}
-	return uuid.Nil, errors.New("لا يوجد حساب إداري متاح لاستلام الطلب")
-}
-
-func (r *gormHRLegalRepository) FindEmployeeAdvances(ctx context.Context, empID uuid.UUID) ([]Investigation, error) {
-	var list []Investigation
-	err := r.db.WithContext(ctx).
-		Table("investigations").
-		Where("deleted_at IS NULL AND employee_id = ? AND type IN ?", empID, []string{"advance", "internet_advance"}).
-		Order("created_at DESC").
-		Find(&list).Error
-	return list, err
-}
-
 func (s *hrLegalService) GetMyAdvances(ctx context.Context, empID uuid.UUID) (*MyAdvancesResponse, error) {
 	list, err := s.repo.FindEmployeeAdvances(ctx, empID)
 	if err != nil {
@@ -171,8 +136,18 @@ func (s *hrLegalService) RequestMyAdvance(ctx context.Context, empID uuid.UUID, 
 	var cleanImages []string
 	for _, img := range req.Images {
 		if u := strings.TrimSpace(img); u != "" {
+			if len(u) > 500 || strings.Contains(strings.ToLower(u), "javascript:") {
+				return nil, errors.New("رابط الصورة المرفقة غير صالح")
+			}
 			cleanImages = append(cleanImages, u)
+			if len(cleanImages) > 10 {
+				return nil, errors.New("الحد الأقصى للصور المرفقة 10 صور")
+			}
 		}
+	}
+	cleanNotes := strings.TrimSpace(req.Notes)
+	if len([]rune(cleanNotes)) > 1000 {
+		cleanNotes = string([]rune(cleanNotes)[:1000])
 	}
 
 	if advType == "internet_advance" {
@@ -228,7 +203,7 @@ func (s *hrLegalService) RequestMyAdvance(ctx context.Context, empID uuid.UUID, 
 		SupervisorName: "طلب من المندوب (التطبيق)",
 		Type:           advType,
 		Amount:         &amt,
-		Notes:          strings.TrimSpace(req.Notes),
+		Notes:          cleanNotes,
 		DeductionMonth: monthKey,
 		IsGuilty:       &isGuilty,
 		Status:         "pending",
@@ -287,224 +262,50 @@ func (h *HRLegalHandler) RequestMyAdvance(c *gin.Context) {
 	c.JSON(http.StatusCreated, resp)
 }
 
-func (r *gormHRLegalRepository) FindEmployeePushInfo(ctx context.Context, empID uuid.UUID) (string, *uuid.UUID, string, string) {
-	var row struct {
-		Name     string     `gorm:"column:name"`
-		BranchID *uuid.UUID `gorm:"column:branch_id"`
-		FCMToken string     `gorm:"column:fcm_token"`
-		Language string     `gorm:"column:language"`
-	}
-	if err := r.db.WithContext(ctx).
-		Table("employees").
-		Select("name, branch_id, COALESCE(fcm_token, '') AS fcm_token, COALESCE(NULLIF(language, ''), 'ar') AS language").
-		Where("id = ? AND deleted_at IS NULL", empID).
-		First(&row).Error; err != nil {
-		return "", nil, "", "ar"
-	}
-	return strings.TrimSpace(row.Name), row.BranchID, strings.TrimSpace(row.FCMToken), strings.ToLower(strings.TrimSpace(row.Language))
-}
-
-func (r *gormHRLegalRepository) FindBranchSupervisorPushTokens(ctx context.Context, branchID *uuid.UUID) ([]uuid.UUID, []string) {
-	if branchID == nil || *branchID == uuid.Nil {
-		return nil, nil
-	}
-	var rows []struct {
-		EmpID    uuid.UUID `gorm:"column:emp_id"`
-		FCMToken string    `gorm:"column:fcm_token"`
-	}
-	_ = r.db.WithContext(ctx).Raw(`
-		SELECT e.id AS emp_id, COALESCE(e.fcm_token, '') AS fcm_token
-		FROM admins a
-		JOIN employees e ON e.deleted_at IS NULL AND (
-			a.username = 'emp_' || e.national_id
-			OR (a.phone <> '' AND a.phone = e.phone)
-		)
-		WHERE a.deleted_at IS NULL
-		  AND UPPER(a.role) = 'SUPERVISOR'
-		  AND a.branch_id = ?
-	`, *branchID).Scan(&rows).Error
-
-	seenIDs := make(map[uuid.UUID]bool)
-	seenTok := make(map[string]bool)
-	var ids []uuid.UUID
-	var tokens []string
-	for _, r := range rows {
-		if r.EmpID != uuid.Nil && !seenIDs[r.EmpID] {
-			seenIDs[r.EmpID] = true
-			ids = append(ids, r.EmpID)
-		}
-		tok := strings.TrimSpace(r.FCMToken)
-		if tok != "" && !seenTok[tok] {
-			seenTok[tok] = true
-			tokens = append(tokens, tok)
-		}
-	}
-	return ids, tokens
-}
-
-func formatDisbursementArabic(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		now := time.Now().In(time.Local)
-		ampm := "صباحاً"
-		h := now.Hour()
-		if h >= 12 {
-			ampm = "مساءً"
-			if h > 12 {
-				h -= 12
-			}
-		}
-		if h == 0 {
-			h = 12
-		}
-		return fmt.Sprintf("%s الساعة %02d:%02d %s", now.Format("2006/01/02"), h, now.Minute(), ampm)
-	}
-	layouts := []string{
-		"2006-01-02T15:04",
-		"2006-01-02T15:04:05",
-		"2006-01-02 15:04",
-		"2006-01-02 15:04:05",
-		time.RFC3339,
-	}
-	for _, layout := range layouts {
-		if t, err := time.ParseInLocation(layout, trimmed, time.Local); err == nil {
-			ampm := "صباحاً"
-			h := t.Hour()
-			if h >= 12 {
-				ampm = "مساءً"
-				if h > 12 {
-					h -= 12
-				}
-			}
-			if h == 0 {
-				h = 12
-			}
-			return fmt.Sprintf("%s الساعة %02d:%02d %s", t.Format("2006/01/02"), h, t.Minute(), ampm)
-		}
-	}
-	return trimmed
-}
-
-func formatDisbursementEnglish(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return time.Now().In(time.Local).Format("2006/01/02 03:04 PM")
-	}
-	layouts := []string{
-		"2006-01-02T15:04",
-		"2006-01-02T15:04:05",
-		"2006-01-02 15:04",
-		"2006-01-02 15:04:05",
-		time.RFC3339,
-	}
-	for _, layout := range layouts {
-		if t, err := time.ParseInLocation(layout, trimmed, time.Local); err == nil {
-			return t.Format("2006/01/02 03:04 PM")
-		}
-	}
-	return trimmed
-}
-
-func (s *hrLegalService) notifyAdvanceApproved(ctx context.Context, inv *Investigation, disbursementAt string) {
-	empName, branchID, empToken, empLang := s.repo.FindEmployeePushInfo(ctx, inv.EmployeeID)
-	if empName == "" {
-		empName = strings.TrimSpace(inv.EmployeeName)
-	}
-	if empName == "" {
-		empName = "الموظف"
-	}
-
-	amt := 0.0
-	if inv.Amount != nil {
-		amt = *inv.Amount
-	}
-	amtText := fmt.Sprintf("%.0f", amt)
-	if amt != math.Trunc(amt) {
-		amtText = fmt.Sprintf("%.2f", amt)
-	}
-	whenAr := formatDisbursementArabic(disbursementAt)
-	whenEn := formatDisbursementEnglish(disbursementAt)
-
-	// 1. Localized notification ONLY to the requesting driver (4 languages: ar/en/ur/bn)
-	var driverTitle, driverBody string
-	switch empLang {
-	case "en":
-		driverTitle = "Your Financial Advance is Approved"
-		driverBody = fmt.Sprintf("Your financial advance of %s SAR has been approved. Please visit your supervisor to collect it on %s.", amtText, whenEn)
-	case "ur":
-		driverTitle = "آپ کی پیشگی رقم منظور ہو گئی ہے"
-		driverBody = fmt.Sprintf("آپ کی %s ریال کی پیشگی رقم منظور ہو گئی ہے۔ براہ کرم %s کو سپروائزر سے رقم وصول کریں۔", amtText, whenEn)
-	case "bn":
-		driverTitle = "আপনার অগ্রিম অনুমোদিত হয়েছে"
-		driverBody = fmt.Sprintf("আপনার %s রিয়াল অগ্রিম অনুমোদিত হয়েছে। অনুগ্রহ করে %s তারিখে সুপারভাইজারের কাছ থেকে সংগ্রহ করুন।", amtText, whenEn)
-	default:
-		driverTitle = "تم صرف السلفة الخاصة بك"
-		driverBody = fmt.Sprintf("تم صرف السلفة الخاصة بك بقيمة %s ريال، اذهب إلى المشرف لاستلام السلفة في %s", amtText, whenAr)
-	}
-	_ = s.repo.SaveNotification(ctx, inv.EmployeeID, branchID, driverTitle, driverBody, "ADVANCE_APPROVED")
-	if empToken != "" {
-		go service.SendFCMBroadcast([]string{empToken}, driverTitle, driverBody, map[string]string{
-			"type":       "ADVANCE_APPROVED",
-			"advance_id": inv.ID.String(),
-		})
-	}
-
-	// 2. Notification ONLY to the branch supervisor(s) of this employee's branch
-	supTitle := "تمت الموافقة على سلفة"
-	supBody := fmt.Sprintf("تمت الموافقة على السلفة المقدمة من %s بقيمة %s ريال، تُصرف في %s", empName, amtText, whenAr)
-	supEmpIDs, supTokens := s.repo.FindBranchSupervisorPushTokens(ctx, branchID)
-	if len(supEmpIDs) > 0 {
-		for _, sid := range supEmpIDs {
-			_ = s.repo.SaveNotification(ctx, sid, branchID, supTitle, supBody, "ADVANCE_APPROVED_SUPERVISOR")
-		}
-	} else {
-		_ = s.repo.SaveNotification(ctx, inv.EmployeeID, branchID, supTitle, supBody, "ADVANCE_APPROVED_SUPERVISOR")
-	}
-	if len(supTokens) > 0 {
-		go service.SendFCMBroadcast(supTokens, supTitle, supBody, map[string]string{
-			"type":       "ADVANCE_APPROVED_SUPERVISOR",
-			"advance_id": inv.ID.String(),
-		})
-	}
-}
-
 func (s *hrLegalService) DisburseAdvance(ctx context.Context, id uuid.UUID, supervisorID uuid.UUID, supervisorName string) (*InvestigationResponse, error) {
-	inv, err := s.repo.FindInvestigationByID(ctx, id)
-	if err != nil {
-		return nil, ErrInvestigationNotFound
-	}
-	if inv.Type != "advance" && inv.Type != "internet_advance" {
-		return nil, errors.New("هذا السجل ليس طلب سلفة")
-	}
-	st := strings.ToLower(strings.TrimSpace(inv.Status))
-	if st == "disbursed" {
-		return nil, errors.New("تم صرف هذه السلفة مسبقاً")
-	}
-	if st != "approved" {
-		return nil, errors.New("لا يمكن الصرف قبل موافقة الإدارة على السلفة")
-	}
-
-	now := time.Now()
 	supName := strings.TrimSpace(supervisorName)
 	if supName == "" {
 		supName = "المشرف"
 	}
+	var updated *Investigation
+	err := s.repo.WithTransaction(ctx, func(txRepo HRLegalRepository) error {
+		inv, err := txRepo.FindInvestigationByIDForUpdate(ctx, id)
+		if err != nil {
+			return ErrInvestigationNotFound
+		}
+		if inv.Type != "advance" && inv.Type != "internet_advance" {
+			return errors.New("هذا السجل ليس طلب سلفة")
+		}
+		st := strings.ToLower(strings.TrimSpace(inv.Status))
+		if st == "disbursed" {
+			return errors.New("تم صرف هذه السلفة مسبقاً")
+		}
+		if st != "approved" {
+			return errors.New("لا يمكن الصرف قبل موافقة الإدارة على السلفة")
+		}
 
-	inv.Status = "disbursed"
-	inv.DisbursedBy = &supervisorID
-	inv.DisbursedByName = supName
-	inv.DisbursedAt = &now
-	inv.DeductionMonth = now.In(time.Local).Format("2006-01")
+		now := time.Now()
+		inv.Status = "disbursed"
+		inv.DisbursedBy = &supervisorID
+		inv.DisbursedByName = supName
+		inv.DisbursedAt = &now
+		inv.DeductionMonth = now.In(time.Local).Format("2006-01")
 
-	if err := s.repo.UpdateInvestigation(ctx, inv); err != nil {
+		if err := txRepo.UpdateInvestigation(ctx, inv); err != nil {
+			return err
+		}
+		updated = inv
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 
 	// Send 4-language disbursement confirmation notification ONLY to the driver
-	_, branchID, empToken, empLang := s.repo.FindEmployeePushInfo(ctx, inv.EmployeeID)
+	_, branchID, empToken, empLang := s.repo.FindEmployeePushInfo(ctx, updated.EmployeeID)
 	amt := 0.0
-	if inv.Amount != nil {
-		amt = *inv.Amount
+	if updated.Amount != nil {
+		amt = *updated.Amount
 	}
 	amtText := fmt.Sprintf("%.0f", amt)
 	if amt != math.Trunc(amt) {
@@ -527,15 +328,15 @@ func (s *hrLegalService) DisburseAdvance(ctx context.Context, id uuid.UUID, supe
 		body = fmt.Sprintf("لقد استلمت مبلغ %s ريال سلفة مالية من المشرف %s", amtText, supName)
 	}
 
-	_ = s.repo.SaveNotification(ctx, inv.EmployeeID, branchID, title, body, "ADVANCE_APPROVED")
+	_ = s.repo.SaveNotification(ctx, updated.EmployeeID, branchID, title, body, "ADVANCE_APPROVED")
 	if empToken != "" {
 		go service.SendFCMBroadcast([]string{empToken}, title, body, map[string]string{
 			"type":       "ADVANCE_DISBURSED",
-			"advance_id": inv.ID.String(),
+			"advance_id": updated.ID.String(),
 		})
 	}
 
-	return s.toInvestigationResponse(inv), nil
+	return s.toInvestigationResponse(updated), nil
 }
 
 func (h *HRLegalHandler) DisburseAdvance(c *gin.Context) {

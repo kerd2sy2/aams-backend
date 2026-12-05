@@ -21,22 +21,6 @@ func (r *gormAuditRepository) CreateLog(ctx context.Context, log *domain.AuditLo
 	return r.db.WithContext(ctx).Create(log).Error
 }
 
-func (r *gormAuditRepository) GetLatestLogs(ctx context.Context, limit int) ([]domain.AuditLog, error) {
-	var logs []domain.AuditLog
-	err := r.db.WithContext(ctx).Order("created_at desc").Limit(limit).Find(&logs).Error
-	return logs, err
-}
-
-func (r *gormAuditRepository) GetLatestLogsByBranch(ctx context.Context, branchID uuid.UUID, limit int) ([]domain.AuditLog, error) {
-	var logs []domain.AuditLog
-	err := r.db.WithContext(ctx).
-		Where("branch_id = ?", branchID).
-		Order("created_at desc").
-		Limit(limit).
-		Find(&logs).Error
-	return logs, err
-}
-
 func (r *gormAuditRepository) FindAll(ctx context.Context, branchID *uuid.UUID, page, limit int) ([]domain.AuditLog, int64, error) {
 	var logs []domain.AuditLog
 	var total int64

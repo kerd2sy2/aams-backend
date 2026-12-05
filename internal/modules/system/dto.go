@@ -113,21 +113,6 @@ type UpdateAppSettingsRequest struct {
 	AppDownloadURL string `json:"app_download_url"`
 }
 
-type UpdateSettingRequest struct {
-	Value string `json:"value" binding:"required"`
-}
-
-// Notification DTOs
-type NotificationResponse struct {
-	ID        uuid.UUID `json:"id"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	ImageURL  string    `json:"image_url,omitempty"`
-	Type      string    `json:"type"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 type PushTokenRequest struct {
 	PushToken  string `json:"push_token"`
 	DeviceUUID string `json:"device_uuid"`

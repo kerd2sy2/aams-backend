@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -59,6 +60,12 @@ func (s *hrLegalService) toInvestigationResponse(inv *Investigation) *Investigat
 }
 
 func (s *hrLegalService) CreateInvestigation(ctx context.Context, req CreateInvestigationRequest, supervisorID uuid.UUID) (*InvestigationResponse, error) {
+	if req.Amount != nil {
+		if math.IsNaN(*req.Amount) || math.IsInf(*req.Amount, 0) || *req.Amount < 0 {
+			return nil, errors.New("المبلغ غير صالح")
+		}
+	}
+
 	empID, err := uuid.Parse(req.EmployeeID)
 	if err != nil {
 		return nil, errors.New("معرف الموظف غير صالح")
@@ -136,6 +143,22 @@ func (s *hrLegalService) UpdateInvestigation(ctx context.Context, id uuid.UUID, 
 		return nil, errors.New("سجل التحقيق غير موجود")
 	}
 
+	statusLower := strings.ToLower(strings.TrimSpace(inv.Status))
+	isFinalized := statusLower == "approved" || statusLower == "disbursed" || statusLower == "rejected"
+	if isFinalized {
+		if req.EmployeeID != "" {
+			if empUUID, err := uuid.Parse(req.EmployeeID); err == nil && empUUID != inv.EmployeeID {
+				return nil, errors.New("لا يمكن تغيير الموظف بعد اعتماد أو رفض السجل")
+			}
+		}
+		if req.Amount != nil && (inv.Amount == nil || *req.Amount != *inv.Amount) {
+			return nil, errors.New("لا يمكن تعديل المبلغ بعد اعتماد أو صرف السجل")
+		}
+		if req.DeductionMonth != "" && req.DeductionMonth != inv.DeductionMonth {
+			return nil, errors.New("لا يمكن تعديل شهر الخصم بعد اعتماد أو صرف السجل")
+		}
+	}
+
 	if req.EmployeeID != "" {
 		if empUUID, err := uuid.Parse(req.EmployeeID); err == nil {
 			inv.EmployeeID = empUUID
@@ -169,6 +192,9 @@ func (s *hrLegalService) UpdateInvestigation(ctx context.Context, id uuid.UUID, 
 		inv.Images = string(b)
 	}
 	if req.Amount != nil {
+		if math.IsNaN(*req.Amount) || math.IsInf(*req.Amount, 0) || *req.Amount < 0 {
+			return nil, errors.New("المبلغ غير صالح")
+		}
 		inv.Amount = req.Amount
 	}
 	if req.StartDate != "" {
@@ -227,49 +253,73 @@ func (s *hrLegalService) GetInvestigationByID(ctx context.Context, id uuid.UUID)
 }
 
 func (s *hrLegalService) ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername, disbursementAt string) (*InvestigationResponse, error) {
-	inv, err := s.repo.FindInvestigationByID(ctx, id)
+	var updated *Investigation
+	err := s.repo.WithTransaction(ctx, func(txRepo HRLegalRepository) error {
+		inv, err := txRepo.FindInvestigationByIDForUpdate(ctx, id)
+		if err != nil {
+			return ErrInvestigationNotFound
+		}
+		st := strings.ToLower(strings.TrimSpace(inv.Status))
+		if st != "pending" {
+			return errors.New("لا يمكن اعتماد هذا الطلب في حالته الحالية")
+		}
+
+		now := time.Now()
+		inv.Status = "approved"
+		inv.ApprovedBy = &adminID
+		inv.ApprovedByName = adminName
+		inv.ApprovedByUsername = adminUsername
+		inv.ApprovedAt = &now
+		inv.DisbursementAt = strings.TrimSpace(disbursementAt)
+
+		if err := txRepo.UpdateInvestigation(ctx, inv); err != nil {
+			return err
+		}
+		updated = inv
+		return nil
+	})
 	if err != nil {
-		return nil, ErrInvestigationNotFound
-	}
-
-	now := time.Now()
-	inv.Status = "approved"
-	inv.ApprovedBy = &adminID
-	inv.ApprovedByName = adminName
-	inv.ApprovedByUsername = adminUsername
-	inv.ApprovedAt = &now
-	inv.DisbursementAt = strings.TrimSpace(disbursementAt)
-
-	if err := s.repo.UpdateInvestigation(ctx, inv); err != nil {
 		return nil, err
 	}
 
-	if inv.Type == "advance" || inv.Type == "internet_advance" {
-		s.notifyAdvanceApproved(ctx, inv, disbursementAt)
+	if updated.Type == "advance" || updated.Type == "internet_advance" {
+		s.notifyAdvanceApproved(ctx, updated, disbursementAt)
 	}
 
-	return s.toInvestigationResponse(inv), nil
+	return s.toInvestigationResponse(updated), nil
 }
 
 func (s *hrLegalService) RejectInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername string) (*InvestigationResponse, error) {
-	inv, err := s.repo.FindInvestigationByID(ctx, id)
+	var updated *Investigation
+	err := s.repo.WithTransaction(ctx, func(txRepo HRLegalRepository) error {
+		inv, err := txRepo.FindInvestigationByIDForUpdate(ctx, id)
+		if err != nil {
+			return ErrInvestigationNotFound
+		}
+		st := strings.ToLower(strings.TrimSpace(inv.Status))
+		if st != "pending" {
+			return errors.New("لا يمكن رفض هذا الطلب في حالته الحالية")
+		}
+
+		now := time.Now()
+		inv.Status = "rejected"
+		inv.RejectedBy = &adminID
+		inv.RejectedByName = adminName
+		inv.RejectedByUsername = adminUsername
+		inv.RejectedAt = &now
+
+		if err := txRepo.UpdateInvestigation(ctx, inv); err != nil {
+			return err
+		}
+		updated = inv
+		return nil
+	})
 	if err != nil {
-		return nil, ErrInvestigationNotFound
-	}
-
-	now := time.Now()
-	inv.Status = "rejected"
-	inv.RejectedBy = &adminID
-	inv.RejectedByName = adminName
-	inv.RejectedByUsername = adminUsername
-	inv.RejectedAt = &now
-
-	if err := s.repo.UpdateInvestigation(ctx, inv); err != nil {
 		return nil, err
 	}
-	return s.toInvestigationResponse(inv), nil
+	return s.toInvestigationResponse(updated), nil
 }
 
-func (s *hrLegalService) GetPendingInvestigationCount(ctx context.Context) (int64, error) {
-	return s.repo.CountPendingInvestigations(ctx)
+func (s *hrLegalService) GetPendingInvestigationCount(ctx context.Context, branchID *uuid.UUID) (int64, error) {
+	return s.repo.CountPendingInvestigations(ctx, branchID)
 }

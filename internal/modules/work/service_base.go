@@ -49,7 +49,6 @@ type VehicleData struct {
 }
 
 type ExternalVehicleProvider interface {
-	GetVehicleLastKM(ctx context.Context, plateNumber string) (float64, error)
 	GetVehicleInfo(ctx context.Context, plateNumber string) (*VehicleData, error)
 	UpdateVehicleKM(ctx context.Context, plateNumber string, km float64) error
 	SyncVehicleKMOnStart(ctx context.Context, plateNumber string, km float64) error
@@ -63,7 +62,8 @@ type StorageProvider interface {
 }
 
 type WorkService interface {
-	IWorkContract
+	GetActiveSession(ctx context.Context, empID uuid.UUID) (*WorkSessionDTO, error)
+	CountTodaySessions(ctx context.Context, empID uuid.UUID) (int64, error)
 	StartWork(ctx context.Context, req StartWorkRequest) (*WorkSession, error)
 	EndWork(ctx context.Context, req EndWorkRequest, reviewerID *uuid.UUID, reviewerName string, isSupervisor bool) (*WorkSession, error)
 	SwapVehicle(ctx context.Context, req SwapVehicleRequest, actorName, actorRole string, actorBranchID *uuid.UUID, isSupervisor bool) (*WorkSession, error)

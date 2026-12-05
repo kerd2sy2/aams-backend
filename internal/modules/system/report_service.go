@@ -6,11 +6,23 @@ import (
 	"encoding/csv"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
 )
+
+func sanitizeSpreadsheetCell(raw string) string {
+	trimmed := strings.TrimLeft(raw, " ")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@', '\t', '\r':
+			return "'" + raw
+		}
+	}
+	return raw
+}
 
 type ReportService interface {
 	GetReports(ctx context.Context, filter ReportFilter) ([]map[string]interface{}, int64, error)
@@ -45,16 +57,16 @@ func (s *reportService) ExportReports(ctx context.Context, filter ReportFilter) 
 	_ = w.Write([]string{"المعرف", "المندوب", "الهوية", "الفرع", "التاريخ", "الطلبات", "المسافة (كم)", "تكلفة الوقود", "مدة العمل", "الحالة"})
 	for _, r := range rows {
 		_ = w.Write([]string{
-			fmt.Sprintf("%v", r["id"]),
-			fmt.Sprintf("%v", r["employee_name"]),
-			fmt.Sprintf("%v", r["national_id"]),
-			fmt.Sprintf("%v", r["branch_name"]),
-			fmt.Sprintf("%v", r["start_time"]),
-			fmt.Sprintf("%v", r["orders_count"]),
-			fmt.Sprintf("%v", r["distance"]),
-			fmt.Sprintf("%v", r["fuel_cost"]),
-			fmt.Sprintf("%v", r["working_duration"]),
-			fmt.Sprintf("%v", r["status"]),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["id"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["employee_name"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["national_id"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["branch_name"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["start_time"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["orders_count"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["distance"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["fuel_cost"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["working_duration"])),
+			sanitizeSpreadsheetCell(fmt.Sprintf("%v", r["status"])),
 		})
 	}
 	w.Flush()
@@ -156,15 +168,15 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 			st = e.Status
 		}
 		_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), idx+1)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("B%d", rowIdx), e.EmployeeName)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("C%d", rowIdx), e.BranchName)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("D%d", rowIdx), e.AppName)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), e.MotorcycleNumber)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("B%d", rowIdx), sanitizeSpreadsheetCell(e.EmployeeName))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("C%d", rowIdx), sanitizeSpreadsheetCell(e.BranchName))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("D%d", rowIdx), sanitizeSpreadsheetCell(e.AppName))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), sanitizeSpreadsheetCell(e.MotorcycleNumber))
 		_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), e.OrdersCount)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), e.Distance)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), e.FuelCost)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), e.WorkingDuration)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), st)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), sanitizeSpreadsheetCell(e.WorkingDuration))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), sanitizeSpreadsheetCell(st))
 		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("J%d", rowIdx), cellStyle)
 		_ = f.SetRowHeight(sheet, rowIdx, 20)
 		rowIdx++

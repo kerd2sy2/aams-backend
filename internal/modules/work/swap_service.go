@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -46,6 +47,11 @@ func (s *workService) SwapVehicle(
 	actorBranchID *uuid.UUID,
 	isSupervisor bool,
 ) (*WorkSession, error) {
+	if math.IsNaN(req.OldEndKM) || math.IsInf(req.OldEndKM, 0) || req.OldEndKM < 0 ||
+		math.IsNaN(req.NewStartKM) || math.IsInf(req.NewStartKM, 0) || req.NewStartKM < 0 {
+		return nil, errors.New("قراءة العداد غير صالحة")
+	}
+
 	empID, err := uuid.Parse(strings.TrimSpace(req.EmployeeID))
 	if err != nil {
 		return nil, errors.New("معرف الموظف غير صالح")
@@ -56,7 +62,7 @@ func (s *workService) SwapVehicle(
 		return nil, errors.New("يرجى اختيار الدباب الجديد")
 	}
 
-	// Enforce branch isolation for non-admin supervisors
+	// Enforce branch isolation for non-global supervisors/admins
 	var empBranchID *uuid.UUID
 	if s.empProvider != nil {
 		emp, empErr := s.empProvider.GetEmployee(ctx, empID)
@@ -64,103 +70,111 @@ func (s *workService) SwapVehicle(
 			return nil, errors.New("الموظف غير موجود")
 		}
 		empBranchID = emp.BranchID
-		if isSupervisor && actorRole != "SUPER_ADMIN" && actorRole != "ADMIN" && actorBranchID != nil {
+		if isSupervisor && actorBranchID != nil {
 			if emp.BranchID == nil || *emp.BranchID != *actorBranchID {
 				return nil, errors.New("غير مصرح لك بتبديل دباب لمندوب خارج فرعك")
 			}
 		}
 	}
 
-	session, err := s.repo.FindActiveSessionByEmployeeID(ctx, empID)
-	if err != nil || session == nil {
-		return nil, errors.New("لا توجد وردية نشطة حالياً لهذا المندوب")
-	}
-
-	oldPlate := strings.TrimSpace(session.MotorcycleNumber)
-	if oldPlate != "" && normalizePlateCompare(oldPlate) == normalizePlateCompare(newPlate) {
-		return nil, errors.New("الدباب الجديد هو نفسه الدباب الحالي للوردية")
-	}
-
-	// Normalize odometer readings for Bajaj Boxer (tenths digit) if applicable
-	if oldPlate != "" && s.vehicleProvider != nil {
-		if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, oldPlate); errInfo == nil && vInfo != nil {
-			req.OldEndKM = normalizeOdometerByBrand(req.OldEndKM, vInfo.Brand)
-		}
-	}
-	if s.vehicleProvider != nil {
-		if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, newPlate); errInfo == nil && vInfo != nil {
-			req.NewStartKM = normalizeOdometerByBrand(req.NewStartKM, vInfo.Brand)
-		}
-	}
-
-	if req.OldEndKM > 0 && req.OldEndKM < session.StartKM {
-		return nil, errors.New("عداد نهاية الدباب القديم لا يمكن أن يكون أقل من عداد البداية")
-	}
-
-	segmentDist := 0.0
-	if req.OldEndKM >= session.StartKM {
-		segmentDist = req.OldEndKM - session.StartKM
-	}
-
-	oldImg := req.OldEndKMImage
-	if s.storage != nil && strings.HasPrefix(oldImg, "data:image") {
-		if savedURL, sErr := s.storage.SaveBase64Image(oldImg, "odometer"); sErr == nil && savedURL != "" {
-			oldImg = savedURL
-		}
-	}
-	newPlateImg := req.NewPlateImage
-	if s.storage != nil && strings.HasPrefix(newPlateImg, "data:image") {
-		if savedURL, sErr := s.storage.SaveBase64Image(newPlateImg, "plates"); sErr == nil && savedURL != "" {
-			newPlateImg = savedURL
-		}
-	}
-
-	var swaps []VehicleSwapEntry
-	if strings.TrimSpace(session.VehicleSwapsJSON) != "" {
-		_ = json.Unmarshal([]byte(session.VehicleSwapsJSON), &swaps)
-	}
-	swaps = append(swaps, VehicleSwapEntry{
-		FromPlate:     oldPlate,
-		StartKM:       session.StartKM,
-		EndKM:         req.OldEndKM,
-		Distance:      segmentDist,
-		EndKMImage:    oldImg,
-		ToPlate:       newPlate,
-		NewStartKM:    req.NewStartKM,
-		NewPlateImage: newPlateImg,
-		SwappedAt:     time.Now(),
-		SwappedBy:     actorName,
-		Reason:        strings.TrimSpace(req.Reason),
-	})
-	if b, mErr := json.Marshal(swaps); mErr == nil {
-		session.VehicleSwapsJSON = string(b)
-	}
-
-	newVehicleType := strings.TrimSpace(req.NewVehicleType)
-	if newVehicleType == "" {
-		newVehicleType = session.VehicleType
-	}
-	if newVehicleType == "" {
-		newVehicleType = "motorcycle"
-	}
-
-	// Keep StartTime untouched so the shift timer runs continuously!
-	session.PriorDistance += segmentDist
-	session.MotorcycleNumber = newPlate
-	session.VehicleType = newVehicleType
-	session.StartKM = req.NewStartKM
-	session.OriginalStartKM = req.NewStartKM
-	if newPlateImg != "" {
-		session.StartPlateImage = newPlateImg
-	}
-	if isSupervisor {
-		session.IsEditedBySupervisor = true
-		if actorName != "" {
-			session.EditedByName = actorName
-		}
-	}
+	var session *WorkSession
+	var oldPlate string
 
 	if err := s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
+		lockedSess, findErr := txRepo.FindActiveSessionByEmployeeIDForUpdate(ctx, empID)
+		if findErr != nil || lockedSess == nil {
+			return errors.New("لا توجد وردية نشطة حالياً لهذا المندوب")
+		}
+		session = lockedSess
+
+		oldPlate = strings.TrimSpace(session.MotorcycleNumber)
+		if oldPlate != "" && normalizePlateCompare(oldPlate) == normalizePlateCompare(newPlate) {
+			return errors.New("الدباب الجديد هو نفسه الدباب الحالي للوردية")
+		}
+
+		// Normalize odometer readings for Bajaj Boxer (tenths digit) if applicable
+		isBroken := strings.Contains(oldPlate, "7569") || strings.Contains(oldPlate, "8043")
+		if oldPlate != "" && s.vehicleProvider != nil {
+			if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, oldPlate); errInfo == nil && vInfo != nil {
+				req.OldEndKM = normalizeOdometerByBrand(req.OldEndKM, vInfo.Brand)
+				if vInfo.IsOdometerBroken {
+					isBroken = true
+				}
+			}
+		}
+		if s.vehicleProvider != nil {
+			if vInfo, errInfo := s.vehicleProvider.GetVehicleInfo(ctx, newPlate); errInfo == nil && vInfo != nil {
+				req.NewStartKM = normalizeOdometerByBrand(req.NewStartKM, vInfo.Brand)
+			}
+		}
+
+		if (!isBroken && req.OldEndKM < session.StartKM) || (isBroken && req.OldEndKM > 0 && req.OldEndKM < session.StartKM) {
+			return errors.New("عداد نهاية الدباب القديم لا يمكن أن يكون أقل من عداد البداية")
+		}
+
+		segmentDist := 0.0
+		if req.OldEndKM >= session.StartKM {
+			segmentDist = req.OldEndKM - session.StartKM
+		}
+
+		oldImg := req.OldEndKMImage
+		if s.storage != nil && strings.HasPrefix(oldImg, "data:image") {
+			if savedURL, sErr := s.storage.SaveBase64Image(oldImg, "odometer"); sErr == nil && savedURL != "" {
+				oldImg = savedURL
+			}
+		}
+		newPlateImg := req.NewPlateImage
+		if s.storage != nil && strings.HasPrefix(newPlateImg, "data:image") {
+			if savedURL, sErr := s.storage.SaveBase64Image(newPlateImg, "plates"); sErr == nil && savedURL != "" {
+				newPlateImg = savedURL
+			}
+		}
+
+		var swaps []VehicleSwapEntry
+		if strings.TrimSpace(session.VehicleSwapsJSON) != "" {
+			_ = json.Unmarshal([]byte(session.VehicleSwapsJSON), &swaps)
+		}
+		swaps = append(swaps, VehicleSwapEntry{
+			FromPlate:     oldPlate,
+			StartKM:       session.StartKM,
+			EndKM:         req.OldEndKM,
+			Distance:      segmentDist,
+			EndKMImage:    oldImg,
+			ToPlate:       newPlate,
+			NewStartKM:    req.NewStartKM,
+			NewPlateImage: newPlateImg,
+			SwappedAt:     time.Now(),
+			SwappedBy:     actorName,
+			Reason:        strings.TrimSpace(req.Reason),
+		})
+		if b, mErr := json.Marshal(swaps); mErr == nil {
+			session.VehicleSwapsJSON = string(b)
+		}
+
+		newVehicleType := strings.TrimSpace(req.NewVehicleType)
+		if newVehicleType == "" {
+			newVehicleType = session.VehicleType
+		}
+		if newVehicleType == "" {
+			newVehicleType = "motorcycle"
+		}
+
+		// Keep StartTime untouched so the shift timer runs continuously!
+		session.PriorDistance += segmentDist
+		session.MotorcycleNumber = newPlate
+		session.VehicleType = newVehicleType
+		session.StartKM = req.NewStartKM
+		session.OriginalStartKM = req.NewStartKM
+		if newPlateImg != "" {
+			session.StartPlateImage = newPlateImg
+		}
+		if isSupervisor {
+			session.IsEditedBySupervisor = true
+			if actorName != "" {
+				session.EditedByName = actorName
+			}
+		}
+
 		return txRepo.Update(ctx, session)
 	}); err != nil {
 		return nil, err
@@ -171,7 +185,7 @@ func (s *workService) SwapVehicle(
 		if oldPlate != "" && req.OldEndKM > 0 {
 			_ = s.vehicleProvider.UpdateVehicleKM(ctx, oldPlate, req.OldEndKM)
 		}
-		_, _ = s.vehicleProvider.EnsureVehicleExists(ctx, newPlate, newVehicleType, empBranchID, req.NewStartKM)
+		_, _ = s.vehicleProvider.EnsureVehicleExists(ctx, newPlate, session.VehicleType, empBranchID, req.NewStartKM)
 		if req.NewStartKM > 0 {
 			_ = s.vehicleProvider.SyncVehicleKMOnStart(ctx, newPlate, req.NewStartKM)
 		}

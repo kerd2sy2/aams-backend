@@ -1,7 +1,6 @@
 package hr_legal
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -106,6 +105,7 @@ type UpdateEmployeeDocumentRequest struct {
 }
 
 type EmployeeDocumentFilter struct {
+	BranchID   *uuid.UUID `form:"-"`
 	EmployeeID *uuid.UUID `form:"employee_id"`
 	DocType    string     `form:"doc_type"`
 	Status     string     `form:"status"`
@@ -116,13 +116,16 @@ type EmployeeDocumentFilter struct {
 }
 
 func (f *EmployeeDocumentFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *EmployeeDocumentFilter) GetEffectivePage() int {
@@ -149,6 +152,7 @@ type UpdateEmployeeBankAccountRequest struct {
 }
 
 type EmployeeBankAccountFilter struct {
+	BranchID   *uuid.UUID `form:"-"`
 	EmployeeID *uuid.UUID `form:"employee_id"`
 	Search     string     `form:"search"`
 	Page       int        `form:"page,default=1"`
@@ -157,13 +161,16 @@ type EmployeeBankAccountFilter struct {
 }
 
 func (f *EmployeeBankAccountFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *EmployeeBankAccountFilter) GetEffectivePage() int {
@@ -189,6 +196,7 @@ type UpdateLeaveRequestStatusRequest struct {
 }
 
 type LeaveRequestFilter struct {
+	BranchID   *uuid.UUID `form:"-"`
 	EmployeeID *uuid.UUID `form:"employee_id"`
 	Status     string     `form:"status"`
 	LeaveType  string     `form:"leave_type"`
@@ -199,13 +207,16 @@ type LeaveRequestFilter struct {
 }
 
 func (f *LeaveRequestFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *LeaveRequestFilter) GetEffectivePage() int {
@@ -260,13 +271,16 @@ type TrafficViolationFilter struct {
 }
 
 func (f *TrafficViolationFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *TrafficViolationFilter) GetEffectivePage() int {
@@ -314,13 +328,16 @@ type FuelLogFilter struct {
 }
 
 func (f *FuelLogFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *FuelLogFilter) GetEffectivePage() int {
@@ -328,17 +345,4 @@ func (f *FuelLogFilter) GetEffectivePage() int {
 		return 1
 	}
 	return f.Page
-}
-
-type LeaveCheckDTO struct {
-	EmployeeID uuid.UUID `json:"employee_id"`
-	IsOnLeave  bool      `json:"is_on_leave"`
-	LeaveType  string    `json:"leave_type"`
-	StartDate  time.Time `json:"start_date"`
-	EndDate    time.Time `json:"end_date"`
-}
-
-type IHRLegalContract interface {
-	CheckEmployeeOnLeave(ctx context.Context, empID uuid.UUID, date time.Time) (*LeaveCheckDTO, error)
-	GetPendingRequestsCount(ctx context.Context) (investigations int64, leaves int64, err error)
 }

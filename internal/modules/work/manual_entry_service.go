@@ -191,7 +191,9 @@ func (s *workService) SaveManualEntries(
 					deltaDist := distance - prevReviewedDist
 					deltaOrders := item.OrdersCount - prevReviewedOrders
 					if deltaDist != 0 || deltaOrders != 0 || sameDayActive != nil {
-						_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, deltaDist, deltaOrders)
+						if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, deltaDist, deltaOrders); err != nil {
+							return err
+						}
 					}
 				}
 
@@ -238,7 +240,9 @@ func (s *workService) SaveManualEntries(
 				}
 
 				if s.empProvider != nil {
-					_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount)
+					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount); err != nil {
+						return err
+					}
 				}
 
 				savedSessions = append(savedSessions, *sameDayActive)
@@ -275,7 +279,9 @@ func (s *workService) SaveManualEntries(
 				}
 
 				if s.empProvider != nil {
-					_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount)
+					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount); err != nil {
+						return err
+					}
 				}
 
 				savedSessions = append(savedSessions, *newSess)
@@ -297,28 +303,39 @@ func (s *workService) DeleteWorkSession(
 	branchFilter *uuid.UUID,
 	adminName string,
 ) (*WorkSession, error) {
-	session, err := s.repo.FindByID(ctx, sessionID)
-	if err != nil || session == nil {
-		return nil, errors.New("الشفت غير موجود")
-	}
+	var session *WorkSession
 
-	if branchFilter != nil && *branchFilter != uuid.Nil && session.EmployeeID != nil && s.empProvider != nil {
-		emp, empErr := s.empProvider.GetEmployee(ctx, *session.EmployeeID)
-		if empErr != nil || emp == nil || emp.BranchID == nil || *emp.BranchID != *branchFilter {
-			return nil, errors.New("غير مصرح بحذف شفت تابع لفرع آخر")
+	err := s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
+		lockedSess, err := txRepo.FindByIDForUpdate(ctx, sessionID)
+		if err != nil || lockedSess == nil {
+			return errors.New("الشفت غير موجود")
 		}
-	}
+		session = lockedSess
 
-	err = s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
-		if err := txRepo.SoftDeleteByIDs(ctx, []uuid.UUID{sessionID}); err != nil {
-			return err
+		if branchFilter != nil && *branchFilter != uuid.Nil && session.EmployeeID != nil && s.empProvider != nil {
+			emp, empErr := s.empProvider.GetEmployee(ctx, *session.EmployeeID)
+			if empErr != nil || emp == nil || emp.BranchID == nil || *emp.BranchID != *branchFilter {
+				return errors.New("غير مصرح بحذف شفت تابع لفرع آخر")
+			}
+		}
+
+		rowsAffected, delErr := txRepo.SoftDeleteByIDsWithCount(ctx, []uuid.UUID{sessionID})
+		if delErr != nil {
+			return delErr
+		}
+		if rowsAffected == 0 {
+			return errors.New("الشفت غير موجود")
 		}
 
 		if session.EmployeeID != nil && s.empProvider != nil {
 			if strings.EqualFold(session.Status, "ACTIVE") {
-				_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, 0, 0)
+				if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, 0, 0); err != nil {
+					return err
+				}
 			} else if session.IsReviewed && (session.Distance > 0 || session.OrdersCount > 0) {
-				_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, -session.Distance, -session.OrdersCount)
+				if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, -session.Distance, -session.OrdersCount); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

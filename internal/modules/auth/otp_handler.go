@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -51,12 +53,26 @@ func (h *OTPHandler) VerifyOTP(c *gin.Context) {
 }
 
 func (h *OTPHandler) GetOTPList(c *gin.Context) {
+	actor, err := resolveAdminActor(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var query OTPListQuery
 	_ = c.ShouldBindQuery(&query)
 
-	list, total, err := h.svc.GetOTPList(c.Request.Context(), query)
+	var branchFilter *uuid.UUID
+	if !actor.IsGlobal {
+		branchFilter = actor.BranchID
+	} else if actor.BranchID != nil {
+		branchFilter = actor.BranchID
+	}
+
+	list, total, err := h.svc.GetOTPList(c.Request.Context(), query, branchFilter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[OTPHandler] GetOTPList failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب طلبات التحقق"})
 		return
 	}
 
@@ -64,6 +80,12 @@ func (h *OTPHandler) GetOTPList(c *gin.Context) {
 }
 
 func (h *OTPHandler) CancelOTP(c *gin.Context) {
+	actor, err := resolveAdminActor(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -71,8 +93,12 @@ func (h *OTPHandler) CancelOTP(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.CancelOTP(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err := h.svc.CancelOTP(c.Request.Context(), id, actor); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrCrossBranchForbidden) {
+			status = http.StatusForbidden
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -98,7 +124,8 @@ func (h *OTPHandler) GetMyDevices(c *gin.Context) {
 
 	devices, err := h.svc.GetDevices(c.Request.Context(), nationalID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[OTPHandler] GetMyDevices failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب الأجهزة الموثقة"})
 		return
 	}
 
@@ -129,11 +156,11 @@ func (h *OTPHandler) RevokeDevice(c *gin.Context) {
 	}
 
 	if err := h.svc.RevokeDevice(c.Request.Context(), nationalID, deviceUUID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "فشل إلغاء توثيق الجهاز"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "تم إلغاء توثيق الجهاز بنجاح"})
 }
 
-// RoleHandler
+// RoleHandler

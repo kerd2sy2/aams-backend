@@ -2,17 +2,25 @@ package custody
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
 type CustodyRepository interface {
+	WithTransaction(ctx context.Context, fn func(txRepo CustodyRepository) error) error
+	LockBranchDays(ctx context.Context, branchID *uuid.UUID) error
 	CreateDay(ctx context.Context, day *CustodyDay) error
 	UpdateDay(ctx context.Context, day *CustodyDay) error
 	FindDayByID(ctx context.Context, id uuid.UUID) (*CustodyDay, error)
 	FindDayByDate(ctx context.Context, branchID *uuid.UUID, date string) (*CustodyDay, error)
-	FindLastDay(ctx context.Context, branchID *uuid.UUID) (*CustodyDay, error)
 	FindAll(ctx context.Context, branchID *uuid.UUID) ([]CustodyDay, error)
 	CreateExpense(ctx context.Context, expense *CustodyExpense) error
 	UpdateExpense(ctx context.Context, expense *CustodyExpense) error
@@ -32,6 +40,24 @@ type gormCustodyRepository struct {
 
 func NewCustodyRepository(db *gorm.DB) CustodyRepository {
 	return &gormCustodyRepository{db: db}
+}
+
+func (r *gormCustodyRepository) WithTransaction(ctx context.Context, fn func(txRepo CustodyRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&gormCustodyRepository{db: tx})
+	})
+}
+
+func (r *gormCustodyRepository) LockBranchDays(ctx context.Context, branchID *uuid.UUID) error {
+	if r.db.Name() != "postgres" {
+		return nil
+	}
+	var dummy []uuid.UUID
+	q := r.db.WithContext(ctx).Model(&CustodyDay{}).Clauses(clause.Locking{Strength: "UPDATE"})
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
+	return q.Pluck("id", &dummy).Error
 }
 
 func (r *gormCustodyRepository) CreateDay(ctx context.Context, day *CustodyDay) error {
@@ -72,18 +98,6 @@ func (r *gormCustodyRepository) FindDayByDate(ctx context.Context, branchID *uui
 	return &day, nil
 }
 
-func (r *gormCustodyRepository) FindLastDay(ctx context.Context, branchID *uuid.UUID) (*CustodyDay, error) {
-	var day CustodyDay
-	query := r.db.WithContext(ctx).Preload("Expenses")
-	if branchID != nil {
-		query = query.Where("branch_id = ?", *branchID)
-	}
-	if err := query.Order("date DESC").First(&day).Error; err != nil {
-		return nil, err
-	}
-	return &day, nil
-}
-
 func (r *gormCustodyRepository) FindAll(ctx context.Context, branchID *uuid.UUID) ([]CustodyDay, error) {
 	var days []CustodyDay
 	query := r.db.WithContext(ctx).Preload("Expenses")
@@ -105,7 +119,14 @@ func (r *gormCustodyRepository) UpdateExpense(ctx context.Context, expense *Cust
 }
 
 func (r *gormCustodyRepository) DeleteExpense(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Delete(&CustodyExpense{}, "id = ?", id).Error
+	res := r.db.WithContext(ctx).Delete(&CustodyExpense{}, "id = ?", id)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrExpenseNotFound
+	}
+	return nil
 }
 
 func (r *gormCustodyRepository) FindExpenseByID(ctx context.Context, id uuid.UUID) (*CustodyExpense, error) {
@@ -128,7 +149,7 @@ func (r *gormCustodyRepository) FindLogs(ctx context.Context, filter CustodyLogF
 
 	if filter.BranchID != "" {
 		if bid, err := uuid.Parse(filter.BranchID); err == nil {
-			query = query.Where("(branch_id = ? OR branch_id IS NULL)", bid)
+			query = query.Where("branch_id = ?", bid)
 		}
 	}
 	if filter.Date != "" {
@@ -144,7 +165,7 @@ func (r *gormCustodyRepository) FindLogs(ctx context.Context, filter CustodyLogF
 		query = query.Where("action_type = ?", filter.ActionType)
 	}
 	if filter.CreatedBy != "" {
-		searchTerm := "%" + filter.CreatedBy + "%"
+		searchTerm := "%" + escapeLike(filter.CreatedBy) + "%"
 		query = query.Where("admin_name LIKE ? OR admin_username LIKE ?", searchTerm, searchTerm)
 	}
 
@@ -172,7 +193,14 @@ func (r *gormCustodyRepository) FindLogByID(ctx context.Context, id uuid.UUID) (
 }
 
 func (r *gormCustodyRepository) DeleteLog(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Delete(&CustodyLog{}, "id = ?", id).Error
+	res := r.db.WithContext(ctx).Delete(&CustodyLog{}, "id = ?", id)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrLogNotFound
+	}
+	return nil
 }
 
 func (r *gormCustodyRepository) FindDaysFrom(ctx context.Context, branchID *uuid.UUID, startDate string) ([]CustodyDay, error) {

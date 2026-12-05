@@ -43,7 +43,7 @@ func registerCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.T
 	})
 
 	r.GET("/api/v1/health/modules", func(c *gin.Context) {
-		modules := middleware.GetModulesHealth()
+		modules := middleware.GetPublicModulesHealth()
 		overall := "healthy"
 		for _, m := range modules {
 			if m.Status != "healthy" {

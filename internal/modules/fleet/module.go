@@ -9,10 +9,9 @@ import (
 
 // Module encapsulates the Fleet & Vehicles bounded context
 type Module struct {
-	Handler  *VehicleHandler
-	Service  VehicleService
-	Repo     VehicleRepository
-	Contract IVehicleFleetContract
+	Handler *VehicleHandler
+	Service VehicleService
+	Repo    VehicleRepository
 }
 
 // NewModule initializes the Fleet module with clean dependency injection
@@ -21,10 +20,9 @@ func NewModule(db *gorm.DB, storage IStorageContract, audit IAuditContract, inv 
 	svc := NewVehicleService(repo, storage, inv)
 	h := NewVehicleHandler(svc, audit)
 	return &Module{
-		Handler:  h,
-		Service:  svc,
-		Repo:     repo,
-		Contract: svc,
+		Handler: h,
+		Service: svc,
+		Repo:    repo,
 	}
 }
 

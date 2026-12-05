@@ -8,20 +8,11 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-
-	
+	"gorm.io/gorm/clause"
 )
 
 type gormVehicleAdapter struct {
 	db *gorm.DB
-}
-
-func (v *gormVehicleAdapter) GetVehicleLastKM(ctx context.Context, plateNumber string) (float64, error) {
-	info, err := v.GetVehicleInfo(ctx, plateNumber)
-	if err != nil || info == nil {
-		return 0, err
-	}
-	return info.CurrentKM, nil
 }
 
 func extractPlateDigits(plate string) string {
@@ -58,7 +49,7 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 
 	err := v.db.WithContext(ctx).Table("vehicles").
 		Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number ILIKE ? OR plate_number ILIKE ?)", clean, clean+"%", "%"+clean+"%").
-		Order("CASE WHEN TRIM(plate_number) = '" + clean + "' THEN 0 ELSE 1 END").
+		Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN TRIM(plate_number) = ? THEN 0 ELSE 1 END", Vars: []interface{}{clean}}}).
 		First(&row).Error
 	if err != nil {
 		digits := extractPlateDigits(clean)
@@ -151,7 +142,7 @@ func (v *gormVehicleAdapter) UpdateVehicleKM(ctx context.Context, plateNumber st
 	}
 	err := v.db.WithContext(ctx).Table("vehicles").
 		Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number ILIKE ? OR plate_number ILIKE ?)", clean, clean+"%", "%"+clean+"%").
-		Order("CASE WHEN TRIM(plate_number) = '" + clean + "' THEN 0 ELSE 1 END").
+		Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN TRIM(plate_number) = ? THEN 0 ELSE 1 END", Vars: []interface{}{clean}}}).
 		First(&vehicle).Error
 	if err == nil {
 		delta := km - vehicle.CurrentKM

@@ -18,6 +18,14 @@ func (f *fakeWorkRepo) FindActiveSessionByEmployeeID(_ context.Context, _ uuid.U
 	return f.session, nil
 }
 
+func (f *fakeWorkRepo) FindActiveSessionByEmployeeIDForUpdate(_ context.Context, _ uuid.UUID) (*WorkSession, error) {
+	return f.session, nil
+}
+
+func (f *fakeWorkRepo) FindByIDForUpdate(_ context.Context, _ uuid.UUID) (*WorkSession, error) {
+	return f.session, nil
+}
+
 func (f *fakeWorkRepo) Update(_ context.Context, s *WorkSession) error {
 	f.session = s
 	return nil

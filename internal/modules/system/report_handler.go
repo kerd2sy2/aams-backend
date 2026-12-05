@@ -25,6 +25,33 @@ func (h *ReportHandler) GetReports(c *gin.Context) {
 		return
 	}
 
+	if filter.StartDate != "" {
+		if _, err := time.Parse("2006-01-02", filter.StartDate); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة تاريخ البداية غير صالحة"})
+			return
+		}
+	}
+	if filter.EndDate != "" {
+		if _, err := time.Parse("2006-01-02", filter.EndDate); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة تاريخ النهاية غير صالحة"})
+			return
+		}
+	}
+	if filter.EmployeeID != "" {
+		if _, err := uuid.Parse(filter.EmployeeID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الموظف غير صالح"})
+			return
+		}
+	}
+	if filter.Page <= 0 {
+		filter.Page = 1
+	}
+	if filter.Limit <= 0 {
+		filter.Limit = 50
+	} else if filter.Limit > 200 {
+		filter.Limit = 200
+	}
+
 	// Strict IDOR Prevention & Field Ownership Enforcement:
 	// If caller is a field employee/driver/delegate (and NOT a supervisor/admin), bind filter to their verified identity
 	isEmp, _ := c.Get("is_employee")
@@ -42,10 +69,12 @@ func (h *ReportHandler) GetReports(c *gin.Context) {
 			return
 		}
 	} else {
-		branchID := getBranchID(c)
-		if branchID != nil {
-			filter.BranchID = branchID
+		_, branchID, err := resolveSystemBranchScope(c)
+		if err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
 		}
+		filter.BranchID = branchID
 	}
 
 	reports, total, err := h.svc.GetReports(c.Request.Context(), filter)
@@ -63,13 +92,33 @@ func (h *ReportHandler) GetReports(c *gin.Context) {
 }
 
 func (h *ReportHandler) ExportReports(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var filter ReportFilter
 	_ = c.ShouldBindQuery(&filter)
-
-	branchID := getBranchID(c)
-	if branchID != nil {
-		filter.BranchID = branchID
+	if filter.StartDate != "" {
+		if _, err := time.Parse("2006-01-02", filter.StartDate); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة تاريخ البداية غير صالحة"})
+			return
+		}
 	}
+	if filter.EndDate != "" {
+		if _, err := time.Parse("2006-01-02", filter.EndDate); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة تاريخ النهاية غير صالحة"})
+			return
+		}
+	}
+	if filter.EmployeeID != "" {
+		if _, err := uuid.Parse(filter.EmployeeID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الموظف غير صالح"})
+			return
+		}
+	}
+	filter.BranchID = branchID
 
 	csvData, err := h.svc.ExportReports(c.Request.Context(), filter)
 	if err != nil {
@@ -82,8 +131,19 @@ func (h *ReportHandler) ExportReports(c *gin.Context) {
 }
 
 func (h *ReportHandler) GetDailyReport(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	dateStr := c.Query("date")
-	branchID := getBranchID(c)
+	if dateStr != "" {
+		if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة التاريخ غير صالحة"})
+			return
+		}
+	}
 
 	rep, err := h.svc.GetDailyReport(c.Request.Context(), dateStr, branchID)
 	if err != nil {
@@ -95,11 +155,19 @@ func (h *ReportHandler) GetDailyReport(c *gin.Context) {
 }
 
 func (h *ReportHandler) ExportDailyReport(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	dateStr := c.Query("date")
 	if dateStr == "" {
 		dateStr = time.Now().Format("2006-01-02")
+	} else if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "صيغة التاريخ غير صالحة"})
+		return
 	}
-	branchID := getBranchID(c)
 
 	xlsxData, err := h.svc.ExportDailyReport(c.Request.Context(), dateStr, branchID)
 	if err != nil {

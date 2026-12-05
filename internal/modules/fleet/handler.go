@@ -214,8 +214,14 @@ func (h *VehicleHandler) GetAll(c *gin.Context) {
 	})
 }
 
-// SearchByPlate searches vehicles across all branches by 3+ plate digits for supervisor bike selection.
+// SearchByPlate searches vehicles within caller's branch scope by 3+ plate digits for supervisor bike selection.
 func (h *VehicleHandler) SearchByPlate(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	raw := strings.TrimSpace(c.Query("q"))
 	var digits strings.Builder
 	for _, r := range raw {
@@ -231,7 +237,12 @@ func (h *VehicleHandler) SearchByPlate(c *gin.Context) {
 		return
 	}
 
-	vehicles, err := h.vehicleService.SearchByPlateDigits(c.Request.Context(), d)
+	var branchFilter *uuid.UUID
+	if !scope.IsGlobal {
+		branchFilter = scope.BranchID
+	}
+
+	vehicles, err := h.vehicleService.SearchByPlateDigits(c.Request.Context(), d, branchFilter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل البحث عن الدباب"})
 		return
@@ -240,6 +251,12 @@ func (h *VehicleHandler) SearchByPlate(c *gin.Context) {
 }
 
 func (h *VehicleHandler) CheckKM(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	plate := strings.TrimSpace(c.Query("plate"))
 	if plate == "" {
 		plate = strings.TrimSpace(c.Query("motorcycle_number"))
@@ -253,7 +270,7 @@ func (h *VehicleHandler) CheckKM(c *gin.Context) {
 	}
 
 	vehicle, err := h.vehicleService.GetByPlateNumber(c.Request.Context(), plate)
-	if err == nil && vehicle != nil {
+	if err == nil && vehicle != nil && scope.AllowsBranch(vehicle.BranchID) {
 		c.JSON(http.StatusOK, gin.H{
 			"plate_number":       plate,
 			"current_km":         vehicle.CurrentKM,

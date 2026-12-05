@@ -53,15 +53,6 @@ type DispenseOilRequest struct {
 	BranchID    *uuid.UUID `json:"branch_id"`
 }
 
-type InventoryFilter struct {
-	BranchID *uuid.UUID `form:"branch_id"`
-	Type     string     `form:"type"`
-	Search   string     `form:"search"`
-	Page     int        `form:"page,default=1"`
-	Limit    int        `form:"limit,default=50"`
-	PageSize int        `form:"page_size"`
-}
-
 type TransactionFilter struct {
 	BranchID   *uuid.UUID `form:"branch_id"`
 	ItemID     *uuid.UUID `form:"item_id"`
@@ -99,19 +90,7 @@ type PurchaseInvoiceFilter struct {
 	PageSize     int        `form:"page_size"`
 }
 
-// StockItemSummaryDTO carries information about an item in inventory
-type StockItemSummaryDTO struct {
-	ID       uuid.UUID `json:"id"`
-	Name     string    `json:"name"`
-	Type     string    `json:"type"`
-	Barcode  string    `json:"barcode"`
-	Quantity int       `json:"quantity"`
-}
-
 // IInventoryStockContract exposes stock operations for other modules
 type IInventoryStockContract interface {
-	CheckStockAvailability(ctx context.Context, itemID uuid.UUID, requiredQty int) (bool, error)
-	DeductStock(ctx context.Context, itemID uuid.UUID, qty int, employeeID *uuid.UUID, branchID *uuid.UUID, notes string) error
-	GetItemByBarcode(ctx context.Context, barcode string) (*StockItemSummaryDTO, error)
 	DispenseOilForVehicle(ctx context.Context, plateNumber string, currentKM float64, branchID *uuid.UUID, adminName string) error
 }

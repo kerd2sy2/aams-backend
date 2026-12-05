@@ -11,10 +11,9 @@ import (
 )
 
 type Module struct {
-	Service  EmployeeService
-	Handler  *EmployeeHandler
-	Repo     EmployeeRepository
-	Contract IEmployeeContract
+	Service EmployeeService
+	Handler *EmployeeHandler
+	Repo    EmployeeRepository
 }
 
 func NewModule(db *gorm.DB, storage StorageProvider) *Module {
@@ -24,10 +23,9 @@ func NewModule(db *gorm.DB, storage StorageProvider) *Module {
 	handler := NewEmployeeHandler(svc, storage)
 
 	return &Module{
-		Service:  svc,
-		Handler:  handler,
-		Repo:     repo,
-		Contract: svc,
+		Service: svc,
+		Handler: handler,
+		Repo:    repo,
 	}
 }
 
@@ -57,6 +55,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/employees/me/vehicle-registration", m.Handler.UploadMyVehicleRegistration)
 	rg.POST("/employees/scan-document", middleware.UserRateLimiter(15, time.Hour), m.Handler.ScanDocument)
 	rg.POST("/employees/me/location", m.Handler.SetMyLocation)
-	rg.POST("/upload", m.Handler.UploadImage)
-	rg.POST("/upload-file", m.Handler.UploadFile)
+	rg.POST("/employees/me/location/batch", m.Handler.SetMyLocationBatch)
+	rg.POST("/upload", middleware.UserRateLimiter(60, time.Minute), m.Handler.UploadImage)
+	rg.POST("/upload-file", middleware.UserRateLimiter(30, time.Minute), m.Handler.UploadFile)
 }

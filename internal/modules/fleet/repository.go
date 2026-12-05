@@ -20,11 +20,9 @@ type VehicleRepository interface {
 	FindByPlateNumberUnscoped(ctx context.Context, plateNumber string) (*Vehicle, error)
 	RestoreVehicle(ctx context.Context, vehicle *Vehicle) error
 	FindAll(ctx context.Context, filter VehicleFilter) ([]Vehicle, int64, error)
-	SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error)
-	FindAssignedDriversMap(ctx context.Context) (byPlate map[string][2]string, byKey map[string][2]string)
+	SearchByPlateDigits(ctx context.Context, digits string, limit int, branchID *uuid.UUID) ([]Vehicle, error)
+	FindAssignedDriversMap(ctx context.Context, branchID *uuid.UUID) (byPlate map[string][2]string, byKey map[string][2]string)
 	FindActiveSessionPlates(ctx context.Context) map[string]bool
-	CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error)
-	UpdateOdometer(ctx context.Context, plateNumber string, newKM float64, distance float64) error
 	RecordOilChange(ctx context.Context, id uuid.UUID, currentKM float64) error
 	FindLatestVehicleKM(ctx context.Context, plateNumber string) (float64, error)
 }
@@ -38,7 +36,7 @@ func NewVehicleRepository(db *gorm.DB) VehicleRepository {
 }
 
 func (r *gormVehicleRepository) likeOp() string {
-	if r.db.Dialector.Name() == "postgres" {
+	if r.db.Name() == "postgres" {
 		return "ILIKE"
 	}
 	return "LIKE"
@@ -152,6 +150,9 @@ func (r *gormVehicleRepository) FindAll(ctx context.Context, filter VehicleFilte
 	if limit <= 0 {
 		limit = 50
 	}
+	if limit > 200 {
+		limit = 200
+	}
 	page := filter.Page
 	if page <= 0 {
 		page = 1
@@ -159,7 +160,7 @@ func (r *gormVehicleRepository) FindAll(ctx context.Context, filter VehicleFilte
 	offset := (page - 1) * limit
 
 	var orderClause string
-	if r.db.Dialector.Name() == "postgres" {
+	if r.db.Name() == "postgres" {
 		orderClause = "NULLIF(regexp_replace(key_number, '\\D', '', 'g'), '')::numeric ASC NULLS LAST, key_number ASC, plate_number ASC"
 	} else {
 		orderClause = "key_number ASC, plate_number ASC"
@@ -170,43 +171,29 @@ func (r *gormVehicleRepository) FindAll(ctx context.Context, filter VehicleFilte
 		return nil, 0, err
 	}
 
-	// Dynamic check: any vehicle with an active work session should reflect IN_USE
-	var activePlates []string
-	if errPlates := r.db.WithContext(ctx).Table("work_sessions").
-		Where("status = 'ACTIVE' AND motorcycle_number IS NOT NULL AND TRIM(motorcycle_number) != ''").
-		Pluck("TRIM(motorcycle_number)", &activePlates).Error; errPlates == nil && len(activePlates) > 0 {
-		activeMap := make(map[string]bool)
-		for _, p := range activePlates {
-			activeMap[strings.ToLower(strings.TrimSpace(p))] = true
-		}
-		for i := range vehicles {
-			cleanP := strings.ToLower(strings.TrimSpace(vehicles[i].PlateNumber))
-			if activeMap[cleanP] && vehicles[i].Status != VehicleStatusMaintenance {
-				vehicles[i].Status = VehicleStatusInUse
-			}
-		}
-	}
-
 	return vehicles, total, nil
 }
 
-func (r *gormVehicleRepository) SearchByPlateDigits(ctx context.Context, digits string, limit int) ([]Vehicle, error) {
+func (r *gormVehicleRepository) SearchByPlateDigits(ctx context.Context, digits string, limit int, branchID *uuid.UUID) ([]Vehicle, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
 	var vehicles []Vehicle
 	like := r.likeOp()
 	pattern := "%" + digits + "%"
-	err := r.db.WithContext(ctx).
+	q := r.db.WithContext(ctx).
 		Model(&Vehicle{}).
-		Where(fmt.Sprintf("plate_number %s ?", like), pattern).
-		Order("plate_number ASC").
+		Where(fmt.Sprintf("plate_number %s ?", like), pattern)
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
+	err := q.Order("plate_number ASC").
 		Limit(limit).
 		Find(&vehicles).Error
 	return vehicles, err
 }
 
-func (r *gormVehicleRepository) FindAssignedDriversMap(ctx context.Context) (map[string][2]string, map[string][2]string) {
+func (r *gormVehicleRepository) FindAssignedDriversMap(ctx context.Context, branchID *uuid.UUID) (map[string][2]string, map[string][2]string) {
 	byPlate := make(map[string][2]string)
 	byKey := make(map[string][2]string)
 	var rows []struct {
@@ -215,10 +202,13 @@ func (r *gormVehicleRepository) FindAssignedDriversMap(ctx context.Context) (map
 		MotorcycleNumber string `gorm:"column:motorcycle_number"`
 		KeyNumber        string `gorm:"column:key_number"`
 	}
-	if err := r.db.WithContext(ctx).Table("employees").
+	q := r.db.WithContext(ctx).Table("employees").
 		Select("name, phone, motorcycle_number, key_number").
-		Where("deleted_at IS NULL AND ((motorcycle_number IS NOT NULL AND TRIM(motorcycle_number) != '') OR (key_number IS NOT NULL AND TRIM(key_number) != ''))").
-		Find(&rows).Error; err != nil {
+		Where("deleted_at IS NULL AND ((motorcycle_number IS NOT NULL AND TRIM(motorcycle_number) != '') OR (key_number IS NOT NULL AND TRIM(key_number) != ''))")
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
+	if err := q.Find(&rows).Error; err != nil {
 		return byPlate, byKey
 	}
 	for _, row := range rows {
@@ -262,40 +252,6 @@ func (r *gormVehicleRepository) FindActiveSessionPlates(ctx context.Context) map
 		}
 	}
 	return active
-}
-
-func (r *gormVehicleRepository) CountAll(ctx context.Context, branchID *uuid.UUID) (int64, error) {
-	var count int64
-	query := r.db.WithContext(ctx).Model(&Vehicle{})
-	if branchID != nil {
-		query = query.Where("branch_id = ?", *branchID)
-	}
-	err := query.Count(&count).Error
-	return count, err
-}
-
-func (r *gormVehicleRepository) UpdateOdometer(ctx context.Context, plateNumber string, newKM float64, distance float64) error {
-	var vehicle Vehicle
-	err := r.db.WithContext(ctx).First(&vehicle, "plate_number = ?", plateNumber).Error
-	if err != nil {
-		newVehicle := Vehicle{
-			PlateNumber:     plateNumber,
-			VehicleType:     "motorcycle",
-			CurrentKM:       newKM,
-			LastOilChangeKM: 0,
-			TotalDistance:   distance,
-			Status:          VehicleStatusAvailable,
-		}
-		return r.db.WithContext(ctx).Create(&newVehicle).Error
-	}
-
-	updates := map[string]interface{}{
-		"current_km":     newKM,
-		"total_distance": gorm.Expr("total_distance + ?", distance),
-		"status":         VehicleStatusAvailable,
-		"updated_at":     time.Now(),
-	}
-	return r.db.WithContext(ctx).Model(&vehicle).Updates(updates).Error
 }
 
 func (r *gormVehicleRepository) RecordOilChange(ctx context.Context, id uuid.UUID, currentKM float64) error {

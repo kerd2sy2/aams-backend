@@ -78,6 +78,15 @@ func recordModuleFault(moduleName, errMsg string) {
 
 // GetModulesHealth returns a snapshot of every isolated module's health status.
 func GetModulesHealth() []ModuleStatus {
+	return getModulesHealthSnapshot(true)
+}
+
+// GetPublicModulesHealth returns a sanitized snapshot of module statuses without internal panic details.
+func GetPublicModulesHealth() []ModuleStatus {
+	return getModulesHealthSnapshot(false)
+}
+
+func getModulesHealthSnapshot(includeErrors bool) []ModuleStatus {
 	moduleRegistryMu.RLock()
 	defer moduleRegistryMu.RUnlock()
 
@@ -85,6 +94,9 @@ func GetModulesHealth() []ModuleStatus {
 	for _, name := range moduleOrder {
 		if st, ok := moduleStatuses[name]; ok {
 			copySt := *st
+			if !includeErrors {
+				copySt.LastError = ""
+			}
 			if st.LastFaultAt != nil {
 				t := *st.LastFaultAt
 				copySt.LastFaultAt = &t

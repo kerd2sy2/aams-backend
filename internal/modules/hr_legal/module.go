@@ -10,10 +10,9 @@ import (
 )
 
 type Module struct {
-	Handler  *HRLegalHandler
-	Service  HRLegalService
-	Repo     HRLegalRepository
-	Contract IHRLegalContract
+	Handler *HRLegalHandler
+	Service HRLegalService
+	Repo    HRLegalRepository
 }
 
 func NewModule(db *gorm.DB) *Module {
@@ -22,10 +21,9 @@ func NewModule(db *gorm.DB) *Module {
 	svc := NewHRLegalService(repo)
 	h := NewHRLegalHandler(svc)
 	return &Module{
-		Handler:  h,
-		Service:  svc,
-		Repo:     repo,
-		Contract: svc,
+		Handler: h,
+		Service: svc,
+		Repo:    repo,
 	}
 }
 
@@ -34,6 +32,7 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 	pubGroup.Use(
 		middleware.ModuleIsolationMiddleware("hr_legal"),
 		middleware.ModuleTimeoutMiddleware(15*time.Second),
+		middleware.RateLimiter(60, time.Minute),
 	)
 	pubGroup.GET("/api/v1/public/doc/:id", m.Handler.GetPublicByID)
 	pubGroup.GET("/api/v1/public/investigations/:id", m.Handler.GetPublicByID)

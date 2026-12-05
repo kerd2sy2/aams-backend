@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"delivery-backend/internal/domain"
@@ -94,6 +96,9 @@ func checkIqamaExpirations(db *gorm.DB) {
 }
 
 func seedDemoReviewer(db *gorm.DB) {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_DEMO_REVIEWER")), "true") {
+		return
+	}
 	runSafeBackgroundTask("seed_demo_reviewer", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -150,7 +155,7 @@ func startOperationVideoCleanupWorker(svc operationVideoPurgeService, uploadDir 
 // `notifications` table into `notifications_archive` in bounded atomic batches (2,000 rows/batch).
 // Zero data loss: all archived records remain preserved in `notifications_archive`.
 func startNotificationArchiver(db *gorm.DB) {
-	if db == nil || db.Dialector.Name() != "postgres" {
+	if db == nil || db.Name() != "postgres" {
 		return
 	}
 	go func() {

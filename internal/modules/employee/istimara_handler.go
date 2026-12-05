@@ -146,7 +146,7 @@ Return ONLY valid JSON:
 			err = reqErr
 		}
 		if err == nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode == http.StatusOK {
 				var raw struct {
 					Candidates []struct {
@@ -179,7 +179,7 @@ Return ONLY valid JSON:
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var local struct {
 		Success   bool   `json:"success"`
 		Digits    string `json:"digits"`

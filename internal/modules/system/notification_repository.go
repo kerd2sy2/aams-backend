@@ -151,13 +151,19 @@ func (r *gormSystemRepository) ClearAllNotifications(ctx context.Context, actorI
 		Delete(&Notification{}).Error
 }
 
-func (r *gormSystemRepository) MarkNotificationAsRead(ctx context.Context, id uuid.UUID, adminID uuid.UUID) error {
-	return r.db.WithContext(ctx).Model(&Notification{}).Where("id = ?", id).Update("status", "read").Error
+func (r *gormSystemRepository) MarkNotificationAsRead(ctx context.Context, id uuid.UUID, actorID uuid.UUID, branchID *uuid.UUID) error {
+	q := r.db.WithContext(ctx).Model(&Notification{}).Where("id = ?", id)
+	if branchID != nil {
+		q = q.Where("admin_id = ? OR employee_id = ? OR (admin_id IS NULL AND employee_id IS NULL AND branch_id = ?)", actorID, actorID, *branchID)
+	} else {
+		q = q.Where("admin_id = ? OR employee_id = ?", actorID, actorID)
+	}
+	return q.Update("status", "read").Error
 }
 
 func (r *gormSystemRepository) MarkAllNotificationsAsRead(ctx context.Context, adminID uuid.UUID) error {
 	return r.db.WithContext(ctx).Model(&Notification{}).
-		Where("status = ? AND (admin_id = ? OR employee_id = ? OR (admin_id IS NULL AND employee_id IS NULL))", "unread", adminID, adminID).
+		Where("status = ? AND (admin_id = ? OR employee_id = ?)", "unread", adminID, adminID).
 		Update("status", "read").Error
 }
 

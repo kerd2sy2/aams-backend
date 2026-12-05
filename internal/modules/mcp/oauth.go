@@ -1,133 +1,21 @@
 package mcp
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
-	"delivery-backend/internal/domain"
 	"delivery-backend/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/gorm"
 )
 
-type oauthClient struct {
-	ClientID     string
-	ClientSecret string
-	ClientName   string
-	RedirectURIs []string
-	CreatedAt    time.Time
-}
-
-type oauthAuthCode struct {
-	Code                string
-	ClientID            string
-	RedirectURI         string
-	CodeChallenge       string
-	CodeChallengeMethod string
-	AdminID             uuid.UUID
-	Scope               string
-	ExpiresAt           time.Time
-}
-
-type oauthStore struct {
-	mu      sync.RWMutex
-	clients map[string]*oauthClient
-	codes   map[string]*oauthAuthCode
-}
-
-func newOAuthStore() *oauthStore {
-	s := &oauthStore{
-		clients: make(map[string]*oauthClient),
-		codes:   make(map[string]*oauthAuthCode),
-	}
-	go s.cleanupLoop()
-	return s
-}
-
-func (s *oauthStore) cleanupLoop() {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-	for range ticker.C {
-		now := time.Now()
-		s.mu.Lock()
-		for k, v := range s.codes {
-			if now.After(v.ExpiresAt) {
-				delete(s.codes, k)
-			}
-		}
-		s.mu.Unlock()
-	}
-}
-
-func randomTokenHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-func (h *Handler) baseURL(c *gin.Context) string {
-	scheme := "https"
-	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
-		scheme = proto
-	} else if c.Request.TLS == nil && strings.HasPrefix(c.Request.Host, "127.0.0.1") {
-		scheme = "http"
-	}
-	host := strings.TrimSpace(c.Request.Host)
-	if host == "" {
-		host = "api.kerd2sy.com"
-	}
-	return fmt.Sprintf("%s://%s", scheme, host)
-}
-
-// isAllowedRedirectURI validates OAuth redirect URIs to prevent open redirect attacks.
-func (h *Handler) isAllowedRedirectURI(clientID, rawURI string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURI))
-	if err != nil || u.Host == "" {
-		return false
-	}
-
-	// Check dynamically registered client redirect URIs first
-	h.oauth.mu.RLock()
-	cl, exists := h.oauth.clients[clientID]
-	h.oauth.mu.RUnlock()
-	if exists && cl != nil {
-		for _, allowed := range cl.RedirectURIs {
-			if allowed == rawURI {
-				return true
-			}
-		}
-	}
-
-	// Allow trusted Google / Gemini / local dev OAuth redirect hosts
-	host := strings.ToLower(u.Hostname())
-	if u.Scheme == "https" {
-		if host == "gemini.google.com" ||
-			host == "vertexaisearch.cloud.google.com" ||
-			strings.HasSuffix(host, ".google.com") ||
-			strings.HasSuffix(host, ".googleusercontent.com") ||
-			strings.HasSuffix(host, ".kerd2sy.com") {
-			return true
-		}
-	}
-	if u.Scheme == "http" && (host == "localhost" || host == "127.0.0.1") {
-		return true
-	}
-	return false
-}
-
-// HandleProtectedResourceMetadata serves RFC 9728 OAuth Protected Resource Metadata.
 func (h *Handler) HandleProtectedResourceMetadata(c *gin.Context) {
 	base := h.baseURL(c)
 	c.JSON(http.StatusOK, gin.H{
@@ -185,6 +73,19 @@ func (h *Handler) HandleDynamicClientRegistration(c *gin.Context) {
 	}
 
 	h.oauth.mu.Lock()
+	if len(h.oauth.clients) >= 500 {
+		now := time.Now()
+		for k, cl := range h.oauth.clients {
+			if now.Sub(cl.CreatedAt) > time.Hour {
+				delete(h.oauth.clients, k)
+			}
+		}
+		if len(h.oauth.clients) >= 500 {
+			h.oauth.mu.Unlock()
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too_many_clients"})
+			return
+		}
+	}
 	h.oauth.clients[clientID] = &oauthClient{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
@@ -226,6 +127,10 @@ func (h *Handler) HandleAuthorizeGET(c *gin.Context) {
 		c.String(http.StatusBadRequest, "Invalid or unauthorized redirect_uri")
 		return
 	}
+	if codeChallenge == "" || !strings.EqualFold(codeChallengeMethod, "S256") {
+		c.String(http.StatusBadRequest, "PKCE S256 (code_challenge and code_challenge_method=S256) is required")
+		return
+	}
 
 	renderAuthorizeForm(c, http.StatusOK, "", clientID, redirectURI, state, codeChallenge, codeChallengeMethod, scope)
 }
@@ -244,6 +149,10 @@ func (h *Handler) HandleAuthorizePOST(c *gin.Context) {
 
 	if redirectURI == "" || !h.isAllowedRedirectURI(clientID, redirectURI) {
 		c.String(http.StatusBadRequest, "Invalid or unauthorized redirect_uri")
+		return
+	}
+	if codeChallenge == "" || !strings.EqualFold(codeChallengeMethod, "S256") {
+		c.String(http.StatusBadRequest, "PKCE S256 (code_challenge and code_challenge_method=S256) is required")
 		return
 	}
 
@@ -290,15 +199,20 @@ func (h *Handler) HandleAuthorizePOST(c *gin.Context) {
 	c.Redirect(http.StatusFound, target.String())
 }
 
-// HandleToken exchanges an authorization code (with PKCE) or refresh token for an AAMS JWT access token.
+// HandleToken exchanges an authorization code (with PKCE) or refresh token for an MCP-scoped JWT access token.
 func (h *Handler) HandleToken(c *gin.Context) {
+	reqClientID, reqClientSecret, hasBasic := c.Request.BasicAuth()
 	grantType := strings.TrimSpace(c.PostForm("grant_type"))
 	if grantType == "" {
 		var jsonBody map[string]string
 		if err := c.ShouldBindJSON(&jsonBody); err == nil {
 			grantType = strings.TrimSpace(jsonBody["grant_type"])
+			if !hasBasic {
+				reqClientID = strings.TrimSpace(jsonBody["client_id"])
+				reqClientSecret = strings.TrimSpace(jsonBody["client_secret"])
+			}
 			if grantType == "authorization_code" {
-				h.exchangeAuthCode(c, jsonBody["code"], jsonBody["redirect_uri"], jsonBody["code_verifier"])
+				h.exchangeAuthCode(c, jsonBody["code"], jsonBody["redirect_uri"], jsonBody["code_verifier"], reqClientID, reqClientSecret)
 				return
 			}
 			if grantType == "refresh_token" {
@@ -308,9 +222,14 @@ func (h *Handler) HandleToken(c *gin.Context) {
 		}
 	}
 
+	if !hasBasic {
+		reqClientID = strings.TrimSpace(c.PostForm("client_id"))
+		reqClientSecret = strings.TrimSpace(c.PostForm("client_secret"))
+	}
+
 	switch grantType {
 	case "authorization_code":
-		h.exchangeAuthCode(c, c.PostForm("code"), c.PostForm("redirect_uri"), c.PostForm("code_verifier"))
+		h.exchangeAuthCode(c, c.PostForm("code"), c.PostForm("redirect_uri"), c.PostForm("code_verifier"), reqClientID, reqClientSecret)
 	case "refresh_token":
 		h.exchangeRefreshToken(c, c.PostForm("refresh_token"))
 	default:
@@ -318,7 +237,7 @@ func (h *Handler) HandleToken(c *gin.Context) {
 	}
 }
 
-func (h *Handler) exchangeAuthCode(c *gin.Context, code, redirectURI, codeVerifier string) {
+func (h *Handler) exchangeAuthCode(c *gin.Context, code, redirectURI, codeVerifier, clientID, clientSecret string) {
 	code = strings.TrimSpace(code)
 	if code == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code is required"})
@@ -330,29 +249,41 @@ func (h *Handler) exchangeAuthCode(c *gin.Context, code, redirectURI, codeVerifi
 	if ok {
 		delete(h.oauth.codes, code) // Single-use authorization code
 	}
+	var regClient *oauthClient
+	if entry != nil && entry.ClientID != "" {
+		regClient = h.oauth.clients[entry.ClientID]
+	}
 	h.oauth.mu.Unlock()
 
 	if !ok || entry == nil || time.Now().After(entry.ExpiresAt) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "authorization code expired or invalid"})
 		return
 	}
+	if entry.ClientID != "" && strings.TrimSpace(clientID) != entry.ClientID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_client", "error_description": "client_id mismatch"})
+		return
+	}
+	if regClient != nil && strings.TrimSpace(clientSecret) != "" {
+		if subtle.ConstantTimeCompare([]byte(clientSecret), []byte(regClient.ClientSecret)) != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_client", "error_description": "invalid client_secret"})
+			return
+		}
+	}
 	if strings.TrimSpace(redirectURI) == "" || entry.RedirectURI != strings.TrimSpace(redirectURI) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "redirect_uri mismatch"})
 		return
 	}
 
-	// Verify PKCE S256 if code_challenge was supplied
-	if entry.CodeChallenge != "" {
-		if strings.TrimSpace(codeVerifier) == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "code_verifier required"})
-			return
-		}
-		sum := sha256.Sum256([]byte(codeVerifier))
-		computed := base64.RawURLEncoding.EncodeToString(sum[:])
-		if computed != entry.CodeChallenge {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "invalid PKCE code_verifier"})
-			return
-		}
+	// Enforce mandatory S256 PKCE
+	if entry.CodeChallenge == "" || !strings.EqualFold(entry.CodeChallengeMethod, "S256") || strings.TrimSpace(codeVerifier) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "PKCE S256 code_verifier required"})
+		return
+	}
+	sum := sha256.Sum256([]byte(codeVerifier))
+	computed := base64.RawURLEncoding.EncodeToString(sum[:])
+	if subtle.ConstantTimeCompare([]byte(computed), []byte(entry.CodeChallenge)) != 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "invalid PKCE code_verifier"})
+		return
 	}
 
 	admin, err := h.adminRepo.FindByID(c.Request.Context(), entry.AdminID)
@@ -361,7 +292,11 @@ func (h *Handler) exchangeAuthCode(c *gin.Context, code, redirectURI, codeVerifi
 		return
 	}
 
-	accessToken, refreshToken, err := jwt.GenerateTokens(admin.ID, admin.Email, admin.Name, admin.Role, admin.BranchID, h.cfg.JWTSecret, h.cfg.JWTRefreshSecret)
+	// Mint MCP-isolated JWTs using derived MCP secrets so they cannot be replayed against /api/v1/*
+	accessToken, refreshToken, err := jwt.GenerateTokens(
+		admin.ID, admin.Email, admin.Name, admin.Role, admin.BranchID,
+		mcpAccessSecret(h.cfg.JWTSecret), mcpRefreshSecret(h.cfg.JWTRefreshSecret),
+	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error"})
 		return
@@ -383,7 +318,7 @@ func (h *Handler) exchangeRefreshToken(c *gin.Context, refreshToken string) {
 		return
 	}
 
-	claims, err := jwt.ValidateToken(refreshToken, h.cfg.JWTRefreshSecret)
+	claims, err := jwt.ValidateToken(refreshToken, mcpRefreshSecret(h.cfg.JWTRefreshSecret))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant"})
 		return
@@ -395,13 +330,16 @@ func (h *Handler) exchangeRefreshToken(c *gin.Context, refreshToken string) {
 		return
 	}
 	if admin.PasswordChangedAt != nil && !admin.PasswordChangedAt.IsZero() {
-		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
+		if claims.IssuedAt == nil || claims.IssuedAt.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_grant"})
 			return
 		}
 	}
 
-	newAccess, newRefresh, err := jwt.GenerateTokens(admin.ID, admin.Email, admin.Name, admin.Role, admin.BranchID, h.cfg.JWTSecret, h.cfg.JWTRefreshSecret)
+	newAccess, newRefresh, err := jwt.GenerateTokens(
+		admin.ID, admin.Email, admin.Name, admin.Role, admin.BranchID,
+		mcpAccessSecret(h.cfg.JWTSecret), mcpRefreshSecret(h.cfg.JWTRefreshSecret),
+	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error"})
 		return
@@ -416,74 +354,3 @@ func (h *Handler) exchangeRefreshToken(c *gin.Context, refreshToken string) {
 	})
 }
 
-func (h *Handler) findAdminByLogin(ctx interface{}, rawLogin string) (*domain.Admin, error) {
-	login := strings.TrimSpace(rawLogin)
-	var admin domain.Admin
-	err := h.db.Where("deleted_at IS NULL AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?)", login, login, login).
-		First(&admin).Error
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &admin, nil
-}
-
-func renderAuthorizeForm(c *gin.Context, status int, errMsg, clientID, redirectURI, state, codeChallenge, codeChallengeMethod, scope string) {
-	errBlock := ""
-	if errMsg != "" {
-		errBlock = fmt.Sprintf(`<div class="err">%s</div>`, html.EscapeString(errMsg))
-	}
-	page := fmt.Sprintf(`<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ربط AAMS مع Gemini (MCP)</title>
-<link rel="icon" type="image/png" href="/icon.png" />
-<style>
-  body { font-family: system-ui, -apple-system, Segoe UI, Tahoma, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 28px; max-width: 420px; width: 100%%; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
-  h1 { margin: 0 0 8px; font-size: 20px; color: #f97316; }
-  p { margin: 0 0 18px; font-size: 14px; color: #cbd5e1; line-height: 1.6; }
-  .badge { background: rgba(249,115,22,0.14); color: #fdba74; border: 1px solid rgba(249,115,22,0.35); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px; }
-  label { display: block; font-size: 13px; margin-bottom: 6px; color: #e2e8f0; }
-  input[type=text], input[type=password] { width: 100%%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 15px; margin-bottom: 14px; }
-  button { width: 100%%; padding: 12px; border-radius: 10px; border: 0; background: #ea580c; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
-  button:hover { background: #c2410c; }
-  .err { background: rgba(239,68,68,0.18); border: 1px solid #ef4444; color: #fecaca; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; }
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>ربط نظام AAMS مع Gemini</h1>
-  <p>سجّل دخولك بحسابك الإداري أو الإشرافي في AAMS لمنح Gemini صلاحية الاستعلام في إطار صلاحيات حسابك فقط.</p>
-  <div class="badge">🔒 ملتزم تماماً بصلاحيات حسابك وفرعك في AAMS — كل استعلام أو إجراء يُسجّل في سجل التدقيق.</div>
-  %s
-  <form method="POST" action="/oauth/authorize">
-    <input type="hidden" name="client_id" value="%s" />
-    <input type="hidden" name="redirect_uri" value="%s" />
-    <input type="hidden" name="state" value="%s" />
-    <input type="hidden" name="code_challenge" value="%s" />
-    <input type="hidden" name="code_challenge_method" value="%s" />
-    <input type="hidden" name="scope" value="%s" />
-    <label>اسم المستخدم أو البريد أو الجوال</label>
-    <input type="text" name="login" required autocomplete="username" />
-    <label>كلمة المرور</label>
-    <input type="password" name="password" required autocomplete="current-password" />
-    <button type="submit">تسجيل الدخول ومنح الصلاحية</button>
-  </form>
-</div>
-</body>
-</html>`,
-		errBlock,
-		html.EscapeString(clientID),
-		html.EscapeString(redirectURI),
-		html.EscapeString(state),
-		html.EscapeString(codeChallenge),
-		html.EscapeString(codeChallengeMethod),
-		html.EscapeString(scope),
-	)
-	c.Data(status, "text/html; charset=utf-8", []byte(page))
-}

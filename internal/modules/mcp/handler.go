@@ -67,7 +67,10 @@ func (h *Handler) authenticateRequest(c *gin.Context) (*AuthContext, bool) {
 		return nil, false
 	}
 
-	claims, err := jwt.ValidateToken(tokenStr, h.cfg.JWTSecret)
+	claims, err := jwt.ValidateToken(tokenStr, mcpAccessSecret(h.cfg.JWTSecret))
+	if err != nil {
+		claims, err = jwt.ValidateToken(tokenStr, h.cfg.JWTSecret)
+	}
 	if err != nil {
 		h.sendUnauthorized(c, "Invalid or expired Bearer token")
 		return nil, false
@@ -80,7 +83,7 @@ func (h *Handler) authenticateRequest(c *gin.Context) (*AuthContext, bool) {
 	}
 
 	if authCtx.Admin != nil && authCtx.Admin.PasswordChangedAt != nil && !authCtx.Admin.PasswordChangedAt.IsZero() {
-		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(authCtx.Admin.PasswordChangedAt.Add(-2*time.Second)) {
+		if claims.IssuedAt == nil || claims.IssuedAt.Before(authCtx.Admin.PasswordChangedAt.Add(-2*time.Second)) {
 			h.sendUnauthorized(c, "Token revoked by password change")
 			return nil, false
 		}
@@ -275,5 +278,8 @@ func (h *Handler) HandleMCPGet(c *gin.Context) {
 
 // HandleMCPDelete handles optional session termination cleanly.
 func (h *Handler) HandleMCPDelete(c *gin.Context) {
+	if _, ok := h.authenticateRequest(c); !ok {
+		return
+	}
 	c.Status(http.StatusOK)
 }

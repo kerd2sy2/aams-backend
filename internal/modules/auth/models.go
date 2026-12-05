@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,10 +118,4 @@ type AdminDTO struct {
 	GoogleAvatar string     `json:"google_avatar,omitempty"`
 	Avatar                string     `json:"avatar,omitempty"`
 	PermissionsConfigured bool       `json:"permissions_configured"`
-}
-
-type IAuthContract interface {
-	GetAdminByID(ctx context.Context, id uuid.UUID) (*AdminDTO, error)
-	GetAdminByEmail(ctx context.Context, email string) (*AdminDTO, error)
-	HasPermission(ctx context.Context, adminID uuid.UUID, permission string) (bool, error)
 }

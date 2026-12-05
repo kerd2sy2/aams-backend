@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"delivery-backend/internal/domain"
 	"delivery-backend/pkg/middleware"
 )
 
@@ -180,6 +181,25 @@ func TestResolveBranchScope_SecurityRules(t *testing.T) {
 		}
 		if scope.AllowsBranch(&branchB) {
 			t.Fatalf("DRIVER MUST BE DENIED access to another branch")
+		}
+	})
+
+	// Case 8: Branch-assigned ADMIN without explicit all_branches permission is strictly branch-scoped
+	t.Run("Branch-assigned ADMIN is scoped to assigned branch", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("admin_role", "ADMIN")
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &domain.Admin{ID: uuid.New(), Role: "ADMIN", BranchID: &branchA})
+
+		scope, err := middleware.ResolveBranchScope(c)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if scope.IsGlobal {
+			t.Fatalf("branch-assigned ADMIN must NOT be global")
+		}
+		if !scope.AllowsBranch(&branchA) || scope.AllowsBranch(&branchB) {
+			t.Fatalf("branch-assigned ADMIN must only allow branchA")
 		}
 	})
 }

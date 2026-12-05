@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+
+	"delivery-backend/pkg/middleware"
 )
 
 type IdentifierAssignmentItem struct {
@@ -34,6 +36,12 @@ type IdentifierSessionLogItem struct {
 // GetIdentifierHistory returns the full timestamped custody handover log + shifts for an identifier.
 func (h *TargetHandler) GetIdentifierHistory(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		scope, scopeErr := middleware.ResolveBranchScope(c)
+		if scopeErr != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+			return
+		}
+
 		code := strings.TrimSpace(c.Query("code"))
 		if code == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "رقم المعرف مطلوب"})
@@ -43,21 +51,27 @@ func (h *TargetHandler) GetIdentifierHistory(db *gorm.DB) gin.HandlerFunc {
 
 		var assignments []IdentifierAssignmentItem
 		q := db.WithContext(c.Request.Context()).
-			Table("identifier_assignments").
-			Select("id, identifier_code, app_name, employee_id, employee_name, started_at, ended_at, assigned_by, notes").
-			Where("identifier_code = ?", code)
-		if app != "" {
-			q = q.Where("LOWER(app_name) = LOWER(?)", app)
+			Table("identifier_assignments ia").
+			Select("ia.id, ia.identifier_code, ia.app_name, ia.employee_id, ia.employee_name, ia.started_at, ia.ended_at, ia.assigned_by, ia.notes").
+			Where("ia.identifier_code = ?", code)
+		if !scope.IsGlobal && scope.BranchID != nil {
+			q = q.Joins("JOIN employees e ON e.id::text = ia.employee_id").Where("e.branch_id = ?", *scope.BranchID)
 		}
-		_ = q.Order("started_at DESC").Limit(50).Scan(&assignments).Error
+		if app != "" {
+			q = q.Where("LOWER(ia.app_name) = LOWER(?)", app)
+		}
+		_ = q.Order("ia.started_at DESC").Limit(50).Scan(&assignments).Error
 
 		var sessions []IdentifierSessionLogItem
-		_ = db.WithContext(c.Request.Context()).
+		sq := db.WithContext(c.Request.Context()).
 			Table("work_sessions ws").
 			Select("ws.id, ws.employee_id, COALESCE(e.name, '') AS employee_name, ws.start_time, ws.end_time, ws.orders_count, ws.status").
 			Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
-			Where("ws.deleted_at IS NULL AND ws.application_id = ?", code).
-			Order("ws.start_time DESC").
+			Where("ws.deleted_at IS NULL AND ws.application_id = ?", code)
+		if !scope.IsGlobal && scope.BranchID != nil {
+			sq = sq.Where("e.branch_id = ?", *scope.BranchID)
+		}
+		_ = sq.Order("ws.start_time DESC").
 			Limit(30).
 			Scan(&sessions).Error
 

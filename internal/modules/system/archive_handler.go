@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -17,20 +18,24 @@ func NewArchiveHandler(svc ArchiveService) *ArchiveHandler {
 }
 
 func (h *ArchiveHandler) GetArchived(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var filter ArchiveFilter
 	if err := c.ShouldBindQuery(&filter); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "فلاتر غير صالحة"})
 		return
 	}
 
-	branchID := getBranchID(c)
-	if branchID != nil {
-		filter.BranchID = branchID
-	}
+	filter.BranchID = branchID
 
 	res, err := h.svc.GetArchivedItems(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[ArchiveHandler] GetArchived failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب عناصر الأرشيف"})
 		return
 	}
 
@@ -38,13 +43,19 @@ func (h *ArchiveHandler) GetArchived(c *gin.Context) {
 }
 
 func (h *ArchiveHandler) Restore(c *gin.Context) {
-	var req RestoreArchiveRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الاسترجاع غير مكتملة", "details": err.Error()})
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := h.svc.Restore(c.Request.Context(), req.Type, req.ID); err != nil {
+	var req RestoreArchiveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الاسترجاع غير مكتملة"})
+		return
+	}
+
+	if err := h.svc.Restore(c.Request.Context(), req.Type, req.ID, branchID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -53,6 +64,12 @@ func (h *ArchiveHandler) Restore(c *gin.Context) {
 }
 
 func (h *ArchiveHandler) PermanentDelete(c *gin.Context) {
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var req PermanentDeleteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		itemType := c.Query("type")
@@ -66,7 +83,7 @@ func (h *ArchiveHandler) PermanentDelete(c *gin.Context) {
 		req.ID = parsedID
 	}
 
-	if err := h.svc.PermanentDelete(c.Request.Context(), req.Type, req.ID); err != nil {
+	if err := h.svc.PermanentDelete(c.Request.Context(), req.Type, req.ID, branchID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -75,13 +92,19 @@ func (h *ArchiveHandler) PermanentDelete(c *gin.Context) {
 }
 
 func (h *ArchiveHandler) BulkRestore(c *gin.Context) {
-	var req BulkArchiveRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الاسترجاع الجماعي غير صالحة", "details": err.Error()})
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := h.svc.BulkRestore(c.Request.Context(), req.Type, req.IDs); err != nil {
+	var req BulkArchiveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الاسترجاع الجماعي غير صالحة"})
+		return
+	}
+
+	if err := h.svc.BulkRestore(c.Request.Context(), req.Type, req.IDs, branchID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -90,13 +113,19 @@ func (h *ArchiveHandler) BulkRestore(c *gin.Context) {
 }
 
 func (h *ArchiveHandler) BulkPermanentDelete(c *gin.Context) {
-	var req BulkArchiveRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الحذف الجماعي غير صالحة", "details": err.Error()})
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := h.svc.BulkPermanentDelete(c.Request.Context(), req.Type, req.IDs); err != nil {
+	var req BulkArchiveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الحذف الجماعي غير صالحة"})
+		return
+	}
+
+	if err := h.svc.BulkPermanentDelete(c.Request.Context(), req.Type, req.IDs, branchID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

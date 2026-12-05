@@ -113,7 +113,7 @@ func main() {
 	}
 
 	r := gin.New()
-	r.TrustedPlatform = gin.PlatformCloudflare
+	configureTrustedProxies(r)
 
 	r.Use(middleware.SecurityHeaders())
 	r.Use(func(c *gin.Context) {
@@ -276,4 +276,48 @@ func buildCORSConfig(rawAllowedOrigins string) cors.Config {
 	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "Accept", "X-Requested-With", "X-Branch-ID", "X-App-ID", "X-App-Name", "Cache-Control", "Pragma", "Mcp-Session-Id", "MCP-Protocol-Version"}
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 	return corsConfig
+}
+
+func configureTrustedProxies(r *gin.Engine) {
+	r.TrustedPlatform = gin.PlatformCloudflare
+	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
+	var proxies []string
+	if raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				proxies = append(proxies, p)
+			}
+		}
+	} else {
+		// Default to loopback reverse proxies + Cloudflare edge CIDRs so arbitrary callers cannot spoof CF-Connecting-IP.
+		proxies = []string{
+			"127.0.0.1/32",
+			"::1/128",
+			"173.245.48.0/20",
+			"103.21.244.0/22",
+			"103.22.200.0/22",
+			"103.31.4.0/22",
+			"141.101.64.0/18",
+			"108.162.192.0/18",
+			"190.93.240.0/20",
+			"188.114.96.0/20",
+			"197.234.240.0/22",
+			"198.41.128.0/17",
+			"162.158.0.0/15",
+			"104.16.0.0/13",
+			"104.24.0.0/14",
+			"172.64.0.0/13",
+			"131.0.72.0/22",
+			"2400:cb00::/32",
+			"2606:4700::/32",
+			"2803:f800::/32",
+			"2405:b500::/32",
+			"2405:8100::/32",
+			"2a06:98c0::/29",
+			"2c0f:f248::/32",
+		}
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		log.Printf("[SECURITY] Failed to configure trusted proxies: %v", err)
+	}
 }

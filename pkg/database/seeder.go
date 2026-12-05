@@ -103,8 +103,10 @@ func seedAdmin(db *gorm.DB) {
 	db.Model(&domain.Admin{}).Count(&count)
 	if count == 0 {
 		defaultAdminPassword := os.Getenv("DEFAULT_ADMIN_PASSWORD")
+		mustChange := false
 		if defaultAdminPassword == "" {
 			defaultAdminPassword = "Admin@2026!"
+			mustChange = true
 		}
 		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(defaultAdminPassword), bcrypt.DefaultCost)
 		if err != nil {
@@ -120,12 +122,13 @@ func seedAdmin(db *gorm.DB) {
 		}
 
 		admin := domain.Admin{
-			Email:    "hani@aams.com",
-			Username: "hani",
-			Password: string(hashedPassword),
-			Name:     "هاني",
-			Role:     "ADMIN",
-			RoleID:   roleID,
+			Email:              "hani@aams.com",
+			Username:           "hani",
+			Password:           string(hashedPassword),
+			Name:               "هاني",
+			Role:               "ADMIN",
+			RoleID:             roleID,
+			MustChangePassword: mustChange,
 		}
 		if err := db.Create(&admin).Error; err != nil {
 			log.Printf("Failed to seed admin user: %v", err)
@@ -189,77 +192,6 @@ func seedBranches(db *gorm.DB) {
 				log.Printf("[SEED SUCCESS] Branch created: %s", branches[i].Name)
 			}
 		}
-	}
-}
-
-// seedTargetAccounts ensures Admin (2642799148) and Supervisor (500500) exist with bcrypt password '3121'
-func seedTargetAccounts(db *gorm.DB) {
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte("3121"), bcrypt.DefaultCost)
-	if err != nil {
-		log.Printf("Failed to hash target account password: %v", err)
-		return
-	}
-
-	// 1. Admin Account: 2642799148
-	var adminRole domain.Role
-	var adminRoleID *uuid.UUID
-	if err := db.Where("name = ?", "SUPER_ADMIN").First(&adminRole).Error; err == nil {
-		adminRoleID = &adminRole.ID
-	}
-
-	var admin domain.Admin
-	if err := db.Where("username = ? OR phone = ? OR email = ?", "2642799148", "2642799148", "admin@aams-target.com").First(&admin).Error; err != nil {
-		newAdmin := domain.Admin{
-			Email:    "admin@aams-target.com",
-			Username: "2642799148",
-			Phone:    "2642799148",
-			Password: string(hashedPassword),
-			Name:     "مدير النظام (Admin)",
-			Role:     "ADMIN",
-			RoleID:   adminRoleID,
-		}
-		if err := db.Create(&newAdmin).Error; err != nil {
-			log.Printf("[SEED NOTICE] Admin 2642799148 creation: %v", err)
-		} else {
-			log.Println("[SEED SUCCESS] Target Admin (2642799148) created successfully.")
-		}
-	} else {
-		// Update password to 3121 and ensure correct role
-		db.Model(&admin).Updates(map[string]interface{}{
-			"password": string(hashedPassword),
-			"role":     "ADMIN",
-		})
-	}
-
-	// 2. Supervisor Account: 500500
-	var supRole domain.Role
-	var supRoleID *uuid.UUID
-	if err := db.Where("name = ?", "SUPERVISOR").First(&supRole).Error; err == nil {
-		supRoleID = &supRole.ID
-	}
-
-	var supervisor domain.Admin
-	if err := db.Where("username = ? OR phone = ? OR email = ?", "500500", "500500", "supervisor@aams-target.com").First(&supervisor).Error; err != nil {
-		newSupervisor := domain.Admin{
-			Email:    "supervisor@aams-target.com",
-			Username: "500500",
-			Phone:    "500500",
-			Password: string(hashedPassword),
-			Name:     "مشرف المعرفين (Supervisor)",
-			Role:     "SUPERVISOR",
-			RoleID:   supRoleID,
-		}
-		if err := db.Create(&newSupervisor).Error; err != nil {
-			log.Printf("[SEED NOTICE] Supervisor 500500 creation: %v", err)
-		} else {
-			log.Println("[SEED SUCCESS] Target Supervisor (500500) created successfully.")
-		}
-	} else {
-		// Update password to 3121 and ensure correct role
-		db.Model(&supervisor).Updates(map[string]interface{}{
-			"password": string(hashedPassword),
-			"role":     "SUPERVISOR",
-		})
 	}
 }
 

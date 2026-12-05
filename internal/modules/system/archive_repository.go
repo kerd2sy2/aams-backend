@@ -7,23 +7,48 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+func (r *gormSystemRepository) applyArchiveBranchFilter(q *gorm.DB, itemType string, branchID *uuid.UUID) *gorm.DB {
+	if branchID == nil {
+		return q
+	}
+	switch itemType {
+	case "employees", "vehicles", "maintenance", "violations", "tickets":
+		return q.Where("branch_id = ?", *branchID)
+	case "documents", "work_sessions", "leaves":
+		return q.Where("employee_id IN (SELECT id FROM employees WHERE branch_id = ?)", *branchID)
+	case "branches":
+		return q.Where("1 = 0")
+	default:
+		return q.Where("1 = 0")
+	}
+}
 
 func (r *gormSystemRepository) GetArchivedItems(ctx context.Context, filter ArchiveFilter) ([]ArchivedItemDTO, int64, ArchiveStatsDTO, error) {
 	items := make([]ArchivedItemDTO, 0)
 	var total int64
 	var stats ArchiveStatsDTO
 
-	// Stats counts across all archivable entities
-	r.db.WithContext(ctx).Table("employees").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalEmployees)
-	r.db.WithContext(ctx).Table("vehicles").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalVehicles)
-	r.db.WithContext(ctx).Table("branches").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalBranches)
-	r.db.WithContext(ctx).Table("employee_documents").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalDocuments)
-	r.db.WithContext(ctx).Table("work_sessions").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalWorkSessions)
-	r.db.WithContext(ctx).Table("leave_requests").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalLeaves)
-	r.db.WithContext(ctx).Table("maintenance_requests").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalMaintenance)
-	r.db.WithContext(ctx).Table("violations").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalViolations)
-	r.db.WithContext(ctx).Table("support_tickets").Unscoped().Where("deleted_at IS NOT NULL").Count(&stats.TotalTickets)
+	countArchived := func(itemType, table string) int64 {
+		var c int64
+		q := r.db.WithContext(ctx).Table(table).Unscoped().Where("deleted_at IS NOT NULL")
+		q = r.applyArchiveBranchFilter(q, itemType, filter.BranchID)
+		q.Count(&c)
+		return c
+	}
+
+	// Branch-scoped stats counts across all archivable entities
+	stats.TotalEmployees = countArchived("employees", "employees")
+	stats.TotalVehicles = countArchived("vehicles", "vehicles")
+	stats.TotalBranches = countArchived("branches", "branches")
+	stats.TotalDocuments = countArchived("documents", "employee_documents")
+	stats.TotalWorkSessions = countArchived("work_sessions", "work_sessions")
+	stats.TotalLeaves = countArchived("leaves", "leave_requests")
+	stats.TotalMaintenance = countArchived("maintenance", "maintenance_requests")
+	stats.TotalViolations = countArchived("violations", "violations")
+	stats.TotalTickets = countArchived("tickets", "support_tickets")
 	stats.GrandTotal = stats.TotalEmployees + stats.TotalVehicles + stats.TotalBranches + stats.TotalDocuments +
 		stats.TotalWorkSessions + stats.TotalLeaves + stats.TotalMaintenance + stats.TotalViolations + stats.TotalTickets
 
@@ -47,7 +72,13 @@ func (r *gormSystemRepository) GetArchivedItems(ctx context.Context, filter Arch
 			searchCond := fmt.Sprintf("name %s ? OR national_id %s ? OR phone %s ?", likeOp, likeOp, likeOp)
 			q = q.Where(searchCond, s, s, s)
 		}
-		_ = q.Order("deleted_at DESC").Limit(50).Scan(&emps).Error
+		limit := filter.Limit
+		if limit <= 0 {
+			limit = 50
+		} else if limit > 200 {
+			limit = 200
+		}
+		_ = q.Order("deleted_at DESC").Limit(limit).Scan(&emps).Error
 		for _, e := range emps {
 			items = append(items, ArchivedItemDTO{
 				ID:         e.ID,
@@ -66,36 +97,84 @@ func (r *gormSystemRepository) GetArchivedItems(ctx context.Context, filter Arch
 	return items, total, stats, nil
 }
 
-func (r *gormSystemRepository) RestoreItem(ctx context.Context, itemType string, id uuid.UUID) error {
+func (r *gormSystemRepository) RestoreItem(ctx context.Context, itemType string, id uuid.UUID, branchID *uuid.UUID) error {
 	table := r.getTableName(itemType)
 	if table == "" {
 		return errors.New("نوع العنصر غير صالح")
 	}
-	return r.db.WithContext(ctx).Table(table).Unscoped().Where("id = ?", id).Update("deleted_at", nil).Error
+	if branchID != nil && itemType == "branches" {
+		return errors.New("غير مصرح باستعادة الفروع من خارج الصلاحية العامة")
+	}
+	q := r.db.WithContext(ctx).Table(table).Unscoped().Where("id = ?", id)
+	q = r.applyArchiveBranchFilter(q, itemType, branchID)
+	res := q.Update("deleted_at", nil)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("العنصر غير موجود أو غير مصرح بالوصول إليه")
+	}
+	return nil
 }
 
-func (r *gormSystemRepository) PermanentDeleteItem(ctx context.Context, itemType string, id uuid.UUID) error {
+func (r *gormSystemRepository) PermanentDeleteItem(ctx context.Context, itemType string, id uuid.UUID, branchID *uuid.UUID) error {
 	table := r.getTableName(itemType)
 	if table == "" {
 		return errors.New("نوع العنصر غير صالح")
 	}
-	return r.db.WithContext(ctx).Table(table).Unscoped().Where("id = ?", id).Delete(nil).Error
+	if branchID != nil && itemType == "branches" {
+		return errors.New("غير مصرح بحذف الفروع من خارج الصلاحية العامة")
+	}
+	q := r.db.WithContext(ctx).Table(table).Unscoped().Where("id = ?", id)
+	q = r.applyArchiveBranchFilter(q, itemType, branchID)
+	res := q.Delete(nil)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("العنصر غير موجود أو غير مصرح بالوصول إليه")
+	}
+	return nil
 }
 
-func (r *gormSystemRepository) BulkRestoreItems(ctx context.Context, itemType string, ids []uuid.UUID) error {
+func (r *gormSystemRepository) BulkRestoreItems(ctx context.Context, itemType string, ids []uuid.UUID, branchID *uuid.UUID) error {
 	table := r.getTableName(itemType)
 	if table == "" {
 		return errors.New("نوع العنصر غير صالح")
 	}
-	return r.db.WithContext(ctx).Table(table).Unscoped().Where("id IN ?", ids).Update("deleted_at", nil).Error
+	if branchID != nil && itemType == "branches" {
+		return errors.New("غير مصرح باستعادة الفروع من خارج الصلاحية العامة")
+	}
+	q := r.db.WithContext(ctx).Table(table).Unscoped().Where("id IN ?", ids)
+	q = r.applyArchiveBranchFilter(q, itemType, branchID)
+	res := q.Update("deleted_at", nil)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("لم يتم العثور على عناصر مصرح باستعادتها")
+	}
+	return nil
 }
 
-func (r *gormSystemRepository) BulkPermanentDeleteItems(ctx context.Context, itemType string, ids []uuid.UUID) error {
+func (r *gormSystemRepository) BulkPermanentDeleteItems(ctx context.Context, itemType string, ids []uuid.UUID, branchID *uuid.UUID) error {
 	table := r.getTableName(itemType)
 	if table == "" {
 		return errors.New("نوع العنصر غير صالح")
 	}
-	return r.db.WithContext(ctx).Table(table).Unscoped().Where("id IN ?", ids).Delete(nil).Error
+	if branchID != nil && itemType == "branches" {
+		return errors.New("غير مصرح بحذف الفروع من خارج الصلاحية العامة")
+	}
+	q := r.db.WithContext(ctx).Table(table).Unscoped().Where("id IN ?", ids)
+	q = r.applyArchiveBranchFilter(q, itemType, branchID)
+	res := q.Delete(nil)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("لم يتم العثور على عناصر مصرح بحذفها")
+	}
+	return nil
 }
 
 func (r *gormSystemRepository) getTableName(itemType string) string {

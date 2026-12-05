@@ -58,19 +58,6 @@ type RefreshTokenRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required"`
 }
 
-type GoogleLoginRequest struct {
-	Email    string `json:"email" binding:"required"`
-	GoogleID string `json:"google_id"`
-	Token    string `json:"token"`
-	IDToken  string `json:"id_token"`
-}
-
-type GoogleLinkRequest struct {
-	Email    string `json:"email" binding:"required"`
-	GoogleID string `json:"google_id"`
-	Avatar   string `json:"avatar"`
-}
-
 type RequestOTPRequest struct {
 	NationalID string `json:"national_id" binding:"required"`
 	DeviceInfo string `json:"device_info"`
@@ -162,7 +149,7 @@ type PromoteEmployeeRequest struct {
 }
 
 type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password" binding:"required"`
+	OldPassword string `json:"old_password,omitempty"`
 	NewPassword string `json:"new_password" binding:"required,min=8"`
 }
 

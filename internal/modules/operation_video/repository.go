@@ -29,7 +29,7 @@ func NewOperationVideoRepository(db *gorm.DB) OperationVideoRepository {
 }
 
 func (r *gormOperationVideoRepository) likeOp() string {
-	if r.db.Dialector.Name() == "postgres" {
+	if r.db.Name() == "postgres" {
 		return "ILIKE"
 	}
 	return "LIKE"

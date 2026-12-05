@@ -4,44 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-const maxCustodySingleAmount = 1_000_000.0
-
-func validateCustodyAmount(amount float64, allowZero bool) error {
-	if math.IsNaN(amount) || math.IsInf(amount, 0) {
-		return errors.New("المبلغ غير صالح")
-	}
-	if allowZero {
-		if amount < 0 {
-			return errors.New("لا يمكن إدخال مبلغ سالب")
-		}
-	} else {
-		if amount <= 0 {
-			return errors.New("يجب أن يكون المبلغ أكبر من صفر")
-		}
-	}
-	if amount > maxCustodySingleAmount {
-		return errors.New("المبلغ يتجاوز الحد الأقصى المسموح به للعملية الواحدة")
-	}
-	return nil
-}
-
-func enforceCustodyBranchMatch(callerBranchID, targetBranchID *uuid.UUID) error {
-	if callerBranchID == nil || *callerBranchID == uuid.Nil {
-		return nil // Global executive/admin scope
-	}
-	if targetBranchID == nil || *targetBranchID != *callerBranchID {
-		return errors.New("غير مصرح: لا يمكنك الوصول أو التعديل على عهدة فرع آخر")
-	}
-	return nil
-}
 
 // StorageProvider abstracts base64 image persistence to disk/object storage.
 type StorageProvider interface {
@@ -49,7 +16,6 @@ type StorageProvider interface {
 }
 
 type CustodyService interface {
-	ICustodyContract
 	List(ctx context.Context, branchID *uuid.UUID) ([]CustodyDayResponse, error)
 	Create(ctx context.Context, req CreateCustodyDayRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error)
 	AddAmount(ctx context.Context, req AddCustodyAmountRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error)
@@ -72,121 +38,6 @@ func NewCustodyService(repo CustodyRepository) CustodyService {
 
 func NewCustodyServiceWithStorage(repo CustodyRepository, storage StorageProvider) CustodyService {
 	return &custodyService{repo: repo, storage: storage}
-}
-
-// sanitizeImageURL converts raw data:image/... base64 blobs into stored /uploads/custody/... URLs.
-func (s *custodyService) sanitizeImageURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || s.storage == nil {
-		return trimmed
-	}
-	if strings.HasPrefix(trimmed, "data:image") {
-		if savedURL, err := s.storage.SaveBase64Image(trimmed, "custody"); err == nil && savedURL != "" {
-			return savedURL
-		}
-	}
-	return trimmed
-}
-
-func (s *custodyService) toResponse(day *CustodyDay) *CustodyDayResponse {
-	resp := &CustodyDayResponse{
-		ID:             day.ID,
-		BranchID:       day.BranchID,
-		Date:           day.Date,
-		OpeningBalance: day.OpeningBalance,
-		AddedAmount:    day.AddedAmount,
-		CustodyValue:   day.OpeningBalance + day.AddedAmount,
-		ClosingBalance: day.ClosingBalance,
-		LedgerImageURL: day.LedgerImageURL,
-		Expenses:       make([]CustodyExpenseResponse, 0, len(day.Expenses)),
-	}
-
-	var totalExp float64
-	for _, e := range day.Expenses {
-		if !e.IsExcluded {
-			totalExp += e.Amount
-			switch e.Category {
-			case "fuel":
-				resp.Totals.Fuel += e.Amount
-			case "internet_advance":
-				resp.Totals.InternetAdvance += e.Amount
-			case "advance":
-				resp.Totals.Advance += e.Amount
-			case "license":
-				resp.Totals.License += e.Amount
-			case "spare_parts":
-				resp.Totals.SpareParts += e.Amount
-			default:
-				resp.Totals.Other += e.Amount
-			}
-		}
-		resp.Expenses = append(resp.Expenses, CustodyExpenseResponse{
-			ID:                e.ID,
-			CustodyDayID:      e.CustodyDayID,
-			Category:          e.Category,
-			Amount:            e.Amount,
-			RecipientName:     e.RecipientName,
-			ExportNumber:      e.ExportNumber,
-			IsExcluded:        e.IsExcluded,
-			ImageURL:          e.ImageURL,
-			CreatedByName:     e.CreatedByName,
-			CreatedByUsername: e.CreatedByUsername,
-			CreatedAt:         e.CreatedAt,
-		})
-	}
-	resp.TotalExpenses = totalExp
-	resp.ClosingBalance = resp.CustodyValue - totalExp
-	resp.CreatedAt = day.CreatedAt
-
-	return resp
-}
-
-func (s *custodyService) sumExpenses(day *CustodyDay) float64 {
-	var total float64
-	for _, e := range day.Expenses {
-		if !e.IsExcluded {
-			total += e.Amount
-		}
-	}
-	return total
-}
-
-func (s *custodyService) recomputeClosing(day *CustodyDay) {
-	day.ClosingBalance = (day.OpeningBalance + day.AddedAmount) - s.sumExpenses(day)
-}
-
-func (s *custodyService) cascadeRecalculateChain(ctx context.Context, branchID *uuid.UUID, fromDate string) (*CustodyDay, error) {
-	days, err := s.repo.FindDaysFrom(ctx, branchID, fromDate)
-	if err != nil {
-		return nil, err
-	}
-	if len(days) == 0 {
-		return nil, nil
-	}
-
-	var prevClosing float64
-	hasPrev := false
-	if prev, errPrev := s.repo.FindPreviousDay(ctx, branchID, days[0].Date); errPrev == nil && prev != nil {
-		s.recomputeClosing(prev)
-		prevClosing = prev.ClosingBalance
-		hasPrev = true
-	}
-
-	for i := range days {
-		day := &days[i]
-		oldOpening := day.OpeningBalance
-		oldClosing := day.ClosingBalance
-		if hasPrev {
-			day.OpeningBalance = prevClosing
-		}
-		s.recomputeClosing(day)
-		if day.OpeningBalance != oldOpening || day.ClosingBalance != oldClosing {
-			_ = s.repo.UpdateDay(ctx, day)
-		}
-		prevClosing = day.ClosingBalance
-		hasPrev = true
-	}
-	return &days[0], nil
 }
 
 // List returns custody days in descending date order as a pure read-only O(N) in-memory pass.
@@ -232,41 +83,123 @@ func (s *custodyService) List(ctx context.Context, branchID *uuid.UUID) ([]Custo
 }
 
 func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
+	cleanDate, err := validateCustodyDate(req.Date)
+	if err != nil {
+		return nil, err
+	}
+	req.Date = cleanDate
 	if err := validateCustodyAmount(req.AddedAmount, true); err != nil {
+		return nil, err
+	}
+	cleanImg, err := s.sanitizeImageURL(req.ImageURL)
+	if err != nil {
 		return nil, err
 	}
 	if req.BranchID == nil {
 		primaryID := uuid.MustParse("0b52c83c-4a37-4950-8040-fcb00fa718b3")
 		req.BranchID = &primaryID
 	}
-	existing, err := s.repo.FindDayByDate(ctx, req.BranchID, req.Date)
-	if err == nil && existing != nil {
-		return nil, errors.New("يوجد سجل عهدة مسجل بالفعل لهذا اليوم")
-	}
 
-	var openingBalance float64
-	prevDay, err := s.repo.FindPreviousDay(ctx, req.BranchID, req.Date)
-	if err == nil && prevDay != nil {
-		s.recomputeClosing(prevDay)
-		openingBalance = prevDay.ClosingBalance
-	}
+	var resultDay *CustodyDay
+	err = s.repo.WithTransaction(ctx, func(txRepo CustodyRepository) error {
+		if err := txRepo.LockBranchDays(ctx, req.BranchID); err != nil {
+			return err
+		}
+		existing, err := txRepo.FindDayByDate(ctx, req.BranchID, req.Date)
+		if err == nil && existing != nil {
+			return errors.New("يوجد سجل عهدة مسجل بالفعل لهذا اليوم")
+		}
 
-	day := &CustodyDay{
-		ID:             uuid.New(),
-		BranchID:       req.BranchID,
-		Date:           req.Date,
-		OpeningBalance: openingBalance,
-		AddedAmount:    req.AddedAmount,
-		ClosingBalance: openingBalance + req.AddedAmount,
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
-	}
+		var openingBalance float64
+		prevDay, err := txRepo.FindPreviousDay(ctx, req.BranchID, req.Date)
+		if err == nil && prevDay != nil {
+			s.recomputeClosing(prevDay)
+			openingBalance = prevDay.ClosingBalance
+		}
 
-	if err := s.repo.CreateDay(ctx, day); err != nil {
+		day := &CustodyDay{
+			ID:             uuid.New(),
+			BranchID:       req.BranchID,
+			Date:           req.Date,
+			OpeningBalance: openingBalance,
+			AddedAmount:    req.AddedAmount,
+			ClosingBalance: openingBalance + req.AddedAmount,
+			CreatedAt:      time.Now(),
+			UpdatedAt:      time.Now(),
+		}
+
+		if err := txRepo.CreateDay(ctx, day); err != nil {
+			return err
+		}
+
+		if req.AddedAmount > 0 {
+			methodLabel := formatCustodyMethodSuffix(req.PaymentMethod)
+			logEntry := &CustodyLog{
+				BranchID:      day.BranchID,
+				CustodyDayID:  day.ID,
+				Date:          day.Date,
+				ActionType:    "ADD_CUSTODY",
+				Category:      "custody",
+				Amount:        req.AddedAmount,
+				Description:   fmt.Sprintf("إضافة عهدة افتتاحية%s بقيمة %.2f", methodLabel, req.AddedAmount),
+				ImageURL:      cleanImg,
+				AdminID:       adminID,
+				AdminName:     adminName,
+				AdminUsername: adminUsername,
+				CreatedAt:     time.Now(),
+			}
+			if err := txRepo.CreateLog(ctx, logEntry); err != nil {
+				return err
+			}
+		}
+
+		if updatedDay, err := s.cascadeRecalculateChainWithRepo(ctx, txRepo, req.BranchID, req.Date); err != nil {
+			return err
+		} else if updatedDay != nil && updatedDay.ID == day.ID {
+			day = updatedDay
+		}
+		resultDay = day
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.toResponse(resultDay), nil
+}
+
+func (s *custodyService) AddAmount(ctx context.Context, req AddCustodyAmountRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
+	if err := validateCustodyAmount(req.AddedAmount, false); err != nil {
+		return nil, err
+	}
+	cleanImg, err := s.sanitizeImageURL(req.ImageURL)
+	if err != nil {
 		return nil, err
 	}
 
-	if req.AddedAmount > 0 {
+	var resultDay *CustodyDay
+	err = s.repo.WithTransaction(ctx, func(txRepo CustodyRepository) error {
+		day, err := txRepo.FindDayByID(ctx, req.CustodyDayID)
+		if err != nil {
+			return errors.New("سجل العهدة غير موجود")
+		}
+		if err := enforceCustodyBranchMatch(req.BranchID, day.BranchID); err != nil {
+			return err
+		}
+		if err := txRepo.LockBranchDays(ctx, day.BranchID); err != nil {
+			return err
+		}
+		day, err = txRepo.FindDayByID(ctx, req.CustodyDayID)
+		if err != nil {
+			return errors.New("سجل العهدة غير موجود")
+		}
+
+		day.AddedAmount += req.AddedAmount
+		s.recomputeClosing(day)
+
+		if err := txRepo.UpdateDay(ctx, day); err != nil {
+			return err
+		}
+
 		methodLabel := formatCustodyMethodSuffix(req.PaymentMethod)
 		logEntry := &CustodyLog{
 			BranchID:      day.BranchID,
@@ -275,118 +208,76 @@ func (s *custodyService) Create(ctx context.Context, req CreateCustodyDayRequest
 			ActionType:    "ADD_CUSTODY",
 			Category:      "custody",
 			Amount:        req.AddedAmount,
-			Description:   fmt.Sprintf("إضافة عهدة افتتاحية%s بقيمة %.2f", methodLabel, req.AddedAmount),
-			ImageURL:      s.sanitizeImageURL(req.ImageURL),
+			Description:   fmt.Sprintf("إضافة عهدة%s بقيمة %.2f", methodLabel, req.AddedAmount),
+			ImageURL:      cleanImg,
 			AdminID:       adminID,
 			AdminName:     adminName,
 			AdminUsername: adminUsername,
 			CreatedAt:     time.Now(),
 		}
-		_ = s.repo.CreateLog(ctx, logEntry)
-	}
+		if err := txRepo.CreateLog(ctx, logEntry); err != nil {
+			return err
+		}
 
-	if updatedDay, _ := s.cascadeRecalculateChain(ctx, req.BranchID, req.Date); updatedDay != nil && updatedDay.ID == day.ID {
-		day = updatedDay
-	}
-
-	return s.toResponse(day), nil
-}
-
-func (s *custodyService) AddAmount(ctx context.Context, req AddCustodyAmountRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
-	if err := validateCustodyAmount(req.AddedAmount, false); err != nil {
-		return nil, err
-	}
-	day, err := s.repo.FindDayByID(ctx, req.CustodyDayID)
+		if updatedDay, err := s.cascadeRecalculateChainWithRepo(ctx, txRepo, day.BranchID, day.Date); err != nil {
+			return err
+		} else if updatedDay != nil && updatedDay.ID == day.ID {
+			day = updatedDay
+		}
+		resultDay = day
+		return nil
+	})
 	if err != nil {
-		return nil, errors.New("سجل العهدة غير موجود")
-	}
-	if err := enforceCustodyBranchMatch(req.BranchID, day.BranchID); err != nil {
 		return nil, err
 	}
-
-	day.AddedAmount += req.AddedAmount
-	s.recomputeClosing(day)
-
-	if err := s.repo.UpdateDay(ctx, day); err != nil {
-		return nil, err
-	}
-
-	methodLabel := formatCustodyMethodSuffix(req.PaymentMethod)
-	logEntry := &CustodyLog{
-		BranchID:      day.BranchID,
-		CustodyDayID:  day.ID,
-		Date:          day.Date,
-		ActionType:    "ADD_CUSTODY",
-		Category:      "custody",
-		Amount:        req.AddedAmount,
-		Description:   fmt.Sprintf("إضافة عهدة%s بقيمة %.2f", methodLabel, req.AddedAmount),
-		ImageURL:      s.sanitizeImageURL(req.ImageURL),
-		AdminID:       adminID,
-		AdminName:     adminName,
-		AdminUsername: adminUsername,
-		CreatedAt:     time.Now(),
-	}
-	_ = s.repo.CreateLog(ctx, logEntry)
-
-	if updatedDay, _ := s.cascadeRecalculateChain(ctx, day.BranchID, day.Date); updatedDay != nil && updatedDay.ID == day.ID {
-		day = updatedDay
-	}
-
-	return s.toResponse(day), nil
+	return s.toResponse(resultDay), nil
 }
 
 func (s *custodyService) SetLedgerImage(ctx context.Context, branchID *uuid.UUID, req SetLedgerImageRequest, adminID *uuid.UUID, adminName, adminUsername string) (*CustodyDayResponse, error) {
-	cleanImg := s.sanitizeImageURL(req.ImageURL)
-	day, err := s.repo.FindDayByDate(ctx, branchID, req.Date)
-	if err != nil {
-		day = &CustodyDay{
-			BranchID: branchID,
-			Date:     req.Date,
-		}
-		if prev, errPrev := s.repo.FindPreviousDay(ctx, branchID, req.Date); errPrev == nil && prev != nil {
-			s.recomputeClosing(prev)
-			day.OpeningBalance = prev.ClosingBalance
-		}
-		day.ClosingBalance = day.OpeningBalance
-		day.LedgerImageURL = cleanImg
-		if errCreate := s.repo.CreateDay(ctx, day); errCreate != nil {
-			return nil, errCreate
-		}
-	} else {
-		day.LedgerImageURL = cleanImg
-		if errUpdate := s.repo.UpdateDay(ctx, day); errUpdate != nil {
-			return nil, errUpdate
-		}
-	}
-
-	s.recomputeClosing(day)
-	return s.toResponse(day), nil
-}
-
-func formatCustodyMethodSuffix(method string) string {
-	switch strings.ToLower(strings.TrimSpace(method)) {
-	case "transfer":
-		return " (تحويل بنكي)"
-	case "cash":
-		return " (نقدي)"
-	default:
-		return ""
-	}
-}
-
-func (s *custodyService) GetDaySummary(ctx context.Context, branchID *uuid.UUID, date string) (*CustodySummaryDTO, error) {
-	day, err := s.repo.FindDayByDate(ctx, branchID, date)
+	cleanDate, err := validateCustodyDate(req.Date)
 	if err != nil {
 		return nil, err
 	}
-	s.recomputeClosing(day)
-	return &CustodySummaryDTO{
-		DayID:          day.ID,
-		BranchID:       day.BranchID,
-		Date:           day.Date,
-		OpeningBalance: day.OpeningBalance,
-		AddedAmount:    day.AddedAmount,
-		TotalExpenses:  s.sumExpenses(day),
-		ClosingBalance: day.ClosingBalance,
-	}, nil
+	if branchID == nil || *branchID == uuid.Nil {
+		return nil, errors.New("يرجى تحديد الفرع لرفع صورة الدفتر")
+	}
+	cleanImg, err := s.sanitizeImageURL(req.ImageURL)
+	if err != nil {
+		return nil, err
+	}
+
+	var resultDay *CustodyDay
+	err = s.repo.WithTransaction(ctx, func(txRepo CustodyRepository) error {
+		if err := txRepo.LockBranchDays(ctx, branchID); err != nil {
+			return err
+		}
+		day, err := txRepo.FindDayByDate(ctx, branchID, cleanDate)
+		if err != nil {
+			day = &CustodyDay{
+				BranchID: branchID,
+				Date:     cleanDate,
+			}
+			if prev, errPrev := txRepo.FindPreviousDay(ctx, branchID, cleanDate); errPrev == nil && prev != nil {
+				s.recomputeClosing(prev)
+				day.OpeningBalance = prev.ClosingBalance
+			}
+			day.ClosingBalance = day.OpeningBalance
+			day.LedgerImageURL = cleanImg
+			if errCreate := txRepo.CreateDay(ctx, day); errCreate != nil {
+				return errCreate
+			}
+		} else {
+			day.LedgerImageURL = cleanImg
+			if errUpdate := txRepo.UpdateDay(ctx, day); errUpdate != nil {
+				return errUpdate
+			}
+		}
+		s.recomputeClosing(day)
+		resultDay = day
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.toResponse(resultDay), nil
 }

@@ -23,7 +23,6 @@ type AdminRepository interface {
 	FindByUsername(ctx context.Context, username string) (*Admin, error)
 	FindByPhone(ctx context.Context, phone string) (*Admin, error)
 	FindByLogin(ctx context.Context, userKey string, phoneVariations []string) (*Admin, error)
-	FindByGoogleID(ctx context.Context, googleID string) (*Admin, error)
 	FindByEmployeeID(ctx context.Context, employeeID uuid.UUID) (*Admin, error)
 	FindAll(ctx context.Context) ([]Admin, error)
 	FindEmployeeByLogin(ctx context.Context, login string) (map[string]interface{}, error)
@@ -45,7 +44,7 @@ type OTPRepository interface {
 	FindByNationalID(ctx context.Context, nationalID string) (*OTPRequest, error)
 	FindByCode(ctx context.Context, nationalID, code string) (*OTPRequest, error)
 	Update(ctx context.Context, otp *OTPRequest) error
-	FindAll(ctx context.Context, query OTPListQuery) ([]OTPRequest, int64, error)
+	FindAll(ctx context.Context, query OTPListQuery, branchID *uuid.UUID) ([]OTPRequest, int64, error)
 	InvalidatePrevious(ctx context.Context, nationalID string) error
 	FindEmployeeByNationalID(ctx context.Context, nationalID string) (map[string]interface{}, error)
 	GetDevicesByNationalID(ctx context.Context, nationalID string) ([]map[string]interface{}, error)

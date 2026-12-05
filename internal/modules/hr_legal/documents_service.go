@@ -105,9 +105,11 @@ func (s *hrLegalService) GetAllDocuments(ctx context.Context, filter EmployeeDoc
 	return s.repo.FindDocuments(ctx, filter)
 }
 
-func (s *hrLegalService) GetExpiringDocuments(ctx context.Context, days int) ([]EmployeeDocument, error) {
+func (s *hrLegalService) GetExpiringDocuments(ctx context.Context, days int, branchID *uuid.UUID) ([]EmployeeDocument, error) {
 	if days <= 0 {
 		days = 30
+	} else if days > 3650 {
+		days = 3650
 	}
-	return s.repo.FindExpiringDocuments(ctx, days)
+	return s.repo.FindExpiringDocuments(ctx, days, branchID)
 }

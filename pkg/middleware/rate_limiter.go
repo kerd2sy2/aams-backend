@@ -14,10 +14,6 @@ type visitor struct {
 	lastSeen    time.Time
 }
 
-func isLoopback(ip string) bool {
-	return ip == "127.0.0.1" || ip == "::1" || ip == "localhost" || ip == "0.0.0.0" || ip == ""
-}
-
 func allowVisitor(mu *sync.Mutex, store map[string]*visitor, ip string, maxReq int, window time.Duration) bool {
 	now := time.Now()
 	mu.Lock()
@@ -67,9 +63,8 @@ func RateLimiter(maxRequests int, window time.Duration) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
-		if isLoopback(ip) {
-			c.Next()
-			return
+		if ip == "" {
+			ip = "unknown"
 		}
 
 		if !allowVisitor(&mu, visitors, ip, maxRequests, window) {

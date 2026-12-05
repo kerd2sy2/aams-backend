@@ -28,10 +28,11 @@ func (s *targetService) GetDashboardSummary(ctx context.Context, month string, b
 	daysInMonth := daysIn(tMonth.Month(), tMonth.Year())
 	now := time.Now()
 
-	orders, err := s.targetRepo.GetOrdersForMonth(ctx, month)
+	rawOrders, err := s.targetRepo.GetOrdersForMonth(ctx, month)
 	if err != nil {
 		return nil, fmt.Errorf("فشل في جلب طلبات الشهر: %w", err)
 	}
+	orders := rawOrders
 
 	branch = strings.TrimSpace(branch)
 	if branch != "" && branch != "all" && branch != "الكل" {
@@ -123,7 +124,7 @@ func (s *targetService) GetDashboardSummary(ctx context.Context, month string, b
 		})
 	}
 
-	allIdents, err := s.ListIdentifiers(ctx, "", "", month, branch)
+	allIdents, err := s.listIdentifiersWithOrders(ctx, "", "", month, branch, rawOrders)
 	if err != nil {
 		return nil, err
 	}
@@ -185,46 +186,5 @@ func (s *targetService) DeleteImportBatch(ctx context.Context, id uuid.UUID) err
 
 func (s *targetService) DeleteSheetByDate(ctx context.Context, orderDate string) error {
 	return s.targetRepo.DeleteOrdersByDate(ctx, orderDate)
-}
-
-// ITargetContract implementation
-func (s *targetService) GetSummary(ctx context.Context, month string) (*TargetSummaryDTO, error) {
-	if month == "" {
-		month = time.Now().Format("2006-01")
-	}
-	idents, err := s.targetRepo.ListIdentifiers(ctx, "", nil)
-	if err != nil {
-		return nil, err
-	}
-	orders, err := s.targetRepo.GetOrdersForMonth(ctx, month)
-	if err != nil {
-		return nil, err
-	}
-	totalOrders := 0
-	for _, o := range orders {
-		totalOrders += o.OrdersCount
-	}
-	alerts, _ := s.targetRepo.ListTargetAlerts(ctx, "", true)
-
-	return &TargetSummaryDTO{
-		TotalIdentifiers: len(idents),
-		TotalOrders:      totalOrders,
-		ActiveAlerts:     len(alerts),
-	}, nil
-}
-
-func (s *targetService) GetIdentifierOrders(ctx context.Context, identifierID uuid.UUID, month string) (int, error) {
-	if month == "" {
-		month = time.Now().Format("2006-01")
-	}
-	orders, err := s.targetRepo.GetOrdersForIdentifierMonth(ctx, identifierID, month)
-	if err != nil {
-		return 0, err
-	}
-	total := 0
-	for _, o := range orders {
-		total += o.OrdersCount
-	}
-	return total, nil
 }
 

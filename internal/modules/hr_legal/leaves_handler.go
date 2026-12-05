@@ -10,8 +10,24 @@ import (
 func (h *HRLegalHandler) CreateLeaveRequest(c *gin.Context) {
 	var req CreateLeaveRequestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
+	}
+
+	if empID, isEmp := isEmployeeCaller(c); isEmp {
+		if empID == uuid.Nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+			return
+		}
+		req.EmployeeID = empID
+	} else {
+		scope, ok := resolveHRBranchScope(c)
+		if !ok {
+			return
+		}
+		if !h.verifyEmployeeBranchAccess(c, scope, req.EmployeeID) {
+			return
+		}
 	}
 
 	leave, err := h.svc.CreateLeaveRequest(c.Request.Context(), req)
@@ -23,15 +39,27 @@ func (h *HRLegalHandler) CreateLeaveRequest(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) UpdateLeaveRequestStatus(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	existing, err := h.svc.GetLeaveRequestByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "طلب الإجازة غير موجود"})
+		return
+	}
+	if !h.verifyEmployeeBranchAccess(c, scope, existing.EmployeeID) {
+		return
+	}
 
 	var req UpdateLeaveRequestStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -48,9 +76,21 @@ func (h *HRLegalHandler) UpdateLeaveRequestStatus(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) ApproveLeaveRequest(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
+		return
+	}
+	existing, err := h.svc.GetLeaveRequestByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "طلب الإجازة غير موجود"})
+		return
+	}
+	if !h.verifyEmployeeBranchAccess(c, scope, existing.EmployeeID) {
 		return
 	}
 
@@ -67,9 +107,21 @@ func (h *HRLegalHandler) ApproveLeaveRequest(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) RejectLeaveRequest(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
+		return
+	}
+	existing, err := h.svc.GetLeaveRequestByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "طلب الإجازة غير موجود"})
+		return
+	}
+	if !h.verifyEmployeeBranchAccess(c, scope, existing.EmployeeID) {
 		return
 	}
 
@@ -86,9 +138,21 @@ func (h *HRLegalHandler) RejectLeaveRequest(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) DeleteLeaveRequest(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
+		return
+	}
+	existing, err := h.svc.GetLeaveRequestByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "طلب الإجازة غير موجود"})
+		return
+	}
+	if !h.verifyEmployeeBranchAccess(c, scope, existing.EmployeeID) {
 		return
 	}
 
@@ -106,18 +170,26 @@ func (h *HRLegalHandler) GetAllLeaveRequests(c *gin.Context) {
 		return
 	}
 
-	// Strict Ownership: If caller is an employee/courier, force filter to their own leaves
-	if isEmp, _ := c.Get("is_employee"); isEmp == true {
-		if empIDVal, exists := c.Get("employee_id"); exists {
-			if empID, ok := empIDVal.(uuid.UUID); ok && empID != uuid.Nil {
-				filter.EmployeeID = &empID
-			}
+	if empID, isEmp := isEmployeeCaller(c); isEmp {
+		if empID == uuid.Nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+			return
+		}
+		filter.EmployeeID = &empID
+		filter.BranchID = nil
+	} else {
+		scope, ok := resolveHRBranchScope(c)
+		if !ok {
+			return
+		}
+		if !scope.IsGlobal || scope.BranchID != nil {
+			filter.BranchID = scope.BranchID
 		}
 	}
 
 	list, total, err := h.svc.GetAllLeaveRequests(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب طلبات الإجازة"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -129,9 +201,17 @@ func (h *HRLegalHandler) GetAllLeaveRequests(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) GetPendingLeaveCount(c *gin.Context) {
-	count, err := h.svc.GetPendingLeaveCount(c.Request.Context())
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
+	var branchID *uuid.UUID
+	if !scope.IsGlobal || scope.BranchID != nil {
+		branchID = scope.BranchID
+	}
+	count, err := h.svc.GetPendingLeaveCount(c.Request.Context(), branchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب عدد الإجازات المعلقة"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"pending_count": count})

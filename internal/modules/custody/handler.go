@@ -2,7 +2,6 @@ package custody
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -78,7 +77,7 @@ func (h *CustodyHandler) List(c *gin.Context) {
 	}
 	result, err := h.svc.List(c.Request.Context(), branchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في جلب سجلات العهدة"})
 		return
 	}
 	c.JSON(http.StatusOK, result)
@@ -87,7 +86,7 @@ func (h *CustodyHandler) List(c *gin.Context) {
 func (h *CustodyHandler) Create(c *gin.Context) {
 	var req CreateCustodyDayRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -114,7 +113,7 @@ func (h *CustodyHandler) Create(c *gin.Context) {
 func (h *CustodyHandler) AddAmount(c *gin.Context) {
 	var req AddCustodyAmountRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -144,7 +143,7 @@ func (h *CustodyHandler) AddExpense(c *gin.Context) {
 
 	var req CreateCustodyExpenseRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -170,7 +169,7 @@ func (h *CustodyHandler) UpdateExpense(c *gin.Context) {
 
 	var req UpdateCustodyExpenseRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -210,7 +209,7 @@ func (h *CustodyHandler) DeleteExpense(c *gin.Context) {
 func (h *CustodyHandler) GetLogs(c *gin.Context) {
 	var filter CustodyLogFilter
 	if err := c.ShouldBindQuery(&filter); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "فلاتر غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "فلاتر غير صالحة"})
 		return
 	}
 
@@ -224,7 +223,7 @@ func (h *CustodyHandler) GetLogs(c *gin.Context) {
 
 	logs, total, err := h.svc.GetLogs(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في جلب سجل التدقيق"})
 		return
 	}
 
@@ -263,7 +262,7 @@ func (h *CustodyHandler) DeleteLog(c *gin.Context) {
 func (h *CustodyHandler) SetLedgerImage(c *gin.Context) {
 	var req SetLedgerImageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -279,22 +278,4 @@ func (h *CustodyHandler) SetLedgerImage(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, result)
-}
-
-func (h *CustodyHandler) CheckAdminOnly(c *gin.Context) bool {
-	role, exists := c.Get("admin_role")
-	if !exists || (role != "admin" && role != "superadmin") {
-		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح لك بالوصول"})
-		return false
-	}
-	return true
-}
-
-func getIntQuery(c *gin.Context, key string, defaultVal int) int {
-	if s := c.Query(key); s != "" {
-		if v, err := strconv.Atoi(s); err == nil {
-			return v
-		}
-	}
-	return defaultVal
 }

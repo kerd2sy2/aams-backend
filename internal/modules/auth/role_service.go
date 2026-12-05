@@ -2,12 +2,13 @@ package auth
 
 import (
 	"context"
-
 	"encoding/json"
 	"errors"
+	"strings"
+
+	"delivery-backend/pkg/middleware"
 
 	"github.com/google/uuid"
-
 )
 
 type roleService struct {
@@ -18,8 +19,23 @@ func NewRoleService(repo RoleRepository) RoleService {
 	return &roleService{repo: repo}
 }
 
-func (s *roleService) Create(ctx context.Context, req CreateRoleRequest) (*Role, error) {
-	permsJSON, _ := json.Marshal(req.Permissions)
+func (s *roleService) Create(ctx context.Context, actor *AdminActor, req CreateRoleRequest) (*Role, error) {
+	if actor == nil {
+		return nil, ErrUnauthorized
+	}
+	if !actor.IsExecutive {
+		if isExecutiveRoleName(req.Name) || hasWildcardPermission(req.Permissions) {
+			return nil, ErrInsufficientPrivilege
+		}
+	}
+	cleanPerms := req.Permissions
+	if !actor.IsExecutive || len(req.Permissions) != 1 || strings.TrimSpace(req.Permissions[0]) != "*" {
+		cleanPerms = sanitizePermissions(req.Permissions)
+		if !actor.IsExecutive && hasWildcardPermission(cleanPerms) {
+			return nil, ErrInsufficientPrivilege
+		}
+	}
+	permsJSON, _ := json.Marshal(cleanPerms)
 	role := &Role{
 		Name:        req.Name,
 		DisplayName: req.DisplayName,
@@ -32,10 +48,19 @@ func (s *roleService) Create(ctx context.Context, req CreateRoleRequest) (*Role,
 	return role, nil
 }
 
-func (s *roleService) Update(ctx context.Context, id uuid.UUID, req UpdateRoleRequest) (*Role, error) {
+func (s *roleService) Update(ctx context.Context, actor *AdminActor, id uuid.UUID, req UpdateRoleRequest) (*Role, error) {
+	if actor == nil {
+		return nil, ErrUnauthorized
+	}
 	role, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, errors.New("الدور غير موجود")
+	}
+	if role.IsSystem && !actor.IsExecutive {
+		return nil, ErrProtectedSystemRole
+	}
+	if !actor.IsExecutive && hasWildcardPermission(req.Permissions) {
+		return nil, ErrInsufficientPrivilege
 	}
 	if req.DisplayName != "" {
 		role.DisplayName = req.DisplayName
@@ -44,17 +69,39 @@ func (s *roleService) Update(ctx context.Context, id uuid.UUID, req UpdateRoleRe
 		role.Description = req.Description
 	}
 	if req.Permissions != nil {
-		permsJSON, _ := json.Marshal(req.Permissions)
+		cleanPerms := req.Permissions
+		if !actor.IsExecutive || len(req.Permissions) != 1 || strings.TrimSpace(req.Permissions[0]) != "*" {
+			cleanPerms = sanitizePermissions(req.Permissions)
+			if !actor.IsExecutive && hasWildcardPermission(cleanPerms) {
+				return nil, ErrInsufficientPrivilege
+			}
+		}
+		permsJSON, _ := json.Marshal(cleanPerms)
 		role.Permissions = string(permsJSON)
 	}
 	if err := s.repo.Update(ctx, role); err != nil {
 		return nil, err
 	}
+	middleware.InvalidateAllAuthCache()
 	return role, nil
 }
 
-func (s *roleService) Delete(ctx context.Context, id uuid.UUID) error {
-	return s.repo.Delete(ctx, id)
+func (s *roleService) Delete(ctx context.Context, actor *AdminActor, id uuid.UUID) error {
+	if actor == nil {
+		return ErrUnauthorized
+	}
+	role, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return errors.New("الدور غير موجود")
+	}
+	if role.IsSystem {
+		return ErrProtectedSystemRole
+	}
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return err
+	}
+	middleware.InvalidateAllAuthCache()
+	return nil
 }
 
 func (s *roleService) FindByID(ctx context.Context, id uuid.UUID) (*Role, error) {
@@ -86,4 +133,4 @@ func (s *roleService) FindAll(ctx context.Context) ([]RoleResponse, error) {
 	return res, nil
 }
 
-// AdminService
+// AdminService

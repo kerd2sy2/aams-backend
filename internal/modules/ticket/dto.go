@@ -1,8 +1,6 @@
 package ticket
 
 import (
-	"time"
-
 	"github.com/google/uuid"
 )
 
@@ -39,25 +37,4 @@ type SupportTicketFilter struct {
 	Page          int        `form:"page,default=1"`
 	Limit         int        `form:"limit,default=50"`
 	PageSize      int        `form:"page_size"`
-}
-
-type SupportTicketResponse struct {
-	ID           uuid.UUID  `json:"id"`
-	TicketNumber string     `json:"ticket_number"`
-	EmployeeID   *uuid.UUID `json:"employee_id"`
-	ViolationID  *uuid.UUID `json:"violation_id,omitempty"`
-	EmployeeName string     `json:"employee_name,omitempty"`
-	Subject      string     `json:"subject"`
-	Category     string     `json:"category"`
-	Priority     string     `json:"priority"`
-	Status       string     `json:"status"`
-	Description   string     `json:"description"`
-	Attachments   string     `json:"attachments,omitempty"`
-	Resolution    string     `json:"resolution"`
-	RepliedByName string     `json:"replied_by_name,omitempty"`
-	RepliedAt     *time.Time `json:"replied_at,omitempty"`
-	HistoryLog    string     `json:"history_log,omitempty"`
-	BranchID      *uuid.UUID `json:"branch_id"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
 }

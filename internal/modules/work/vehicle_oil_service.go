@@ -29,7 +29,7 @@ func (s *workService) GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.
 	}
 
 	if targetBike != "" && s.vehicleProvider != nil {
-		vInfo, err := s.vehicleProvider.EnsureVehicleExists(ctx, targetBike, "", nil, 0)
+		vInfo, err := s.vehicleProvider.GetVehicleInfo(ctx, targetBike)
 		if err == nil && vInfo != nil {
 			if vInfo.PlateNumber != "" {
 				resp.MotorcycleNumber = vInfo.PlateNumber

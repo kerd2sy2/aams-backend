@@ -17,7 +17,9 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		cfg.DBHost, cfg.DBUser, cfg.DBPassword, cfg.DBName, cfg.DBPort, cfg.DBSSLMode)
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		Logger:                 logger.Default.LogMode(logger.Warn),
+		PrepareStmt:            true,
+		SkipDefaultTransaction: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to PostgreSQL: %w", err)
@@ -30,10 +32,10 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to access underlying database: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(120)
-	sqlDB.SetMaxIdleConns(40)
-	sqlDB.SetConnMaxLifetime(60 * time.Minute)
-	sqlDB.SetConnMaxIdleTime(30 * time.Minute)
+	sqlDB.SetMaxOpenConns(60)
+	sqlDB.SetMaxIdleConns(20)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
 
 	log.Printf("[PostgreSQL] Connected to database %q on %s:%s", cfg.DBName, cfg.DBHost, cfg.DBPort)
 
@@ -82,97 +84,97 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 
 	// Performance indexes and schema upgrades
 	if rawDB, err := db.DB(); err == nil {
-		rawDB.Exec("ALTER TABLE work_sessions ADD COLUMN IF NOT EXISTS review_video_url text")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_start_time ON work_sessions (start_time)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_start_status ON work_sessions (start_time, status)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_status_reviewed_start ON work_sessions (status, is_reviewed, start_time DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_emp_status ON work_sessions (employee_id, status)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_branch_working ON employees (branch_id, is_working) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_phone ON employees (phone) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_national_id ON employees (national_id) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_phone ON admins (phone) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_username_lower ON admins (LOWER(username)) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_days_branch_date ON custody_days (branch_id, date DESC)")
-		rawDB.Exec("DROP INDEX IF EXISTS idx_custody_expenses_day_id")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_created ON custody_expenses (custody_day_id, created_at DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_logs_branch_date ON custody_logs (branch_id, date)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_admin_status_created ON notifications (admin_id, status, created_at DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_emp_status_created ON notifications (employee_id, status, created_at DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_branch_created ON notifications (branch_id, created_at DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_emp_created_live ON work_sessions (employee_id, created_at DESC) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_audit_logs_branch_created ON audit_logs (branch_id, created_at DESC)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_branch_role_live ON employees (branch_id, LOWER(job_role)) WHERE deleted_at IS NULL")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_target_alerts_date_ident ON target_alerts (alert_date DESC, identifier_id)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_investigations_emp_status_live ON investigations (employee_id, status, created_at DESC) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("ALTER TABLE work_sessions ADD COLUMN IF NOT EXISTS review_video_url text")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_start_time ON work_sessions (start_time)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_start_status ON work_sessions (start_time, status)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_status_reviewed_start ON work_sessions (status, is_reviewed, start_time DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_emp_status ON work_sessions (employee_id, status)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_branch_working ON employees (branch_id, is_working) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_phone ON employees (phone) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_national_id ON employees (national_id) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_phone ON admins (phone) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_admins_username_lower ON admins (LOWER(username)) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS idx_custody_days_branch_date")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS idx_custody_expenses_day_id")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_expenses_day_created ON custody_expenses (custody_day_id, created_at DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_custody_logs_branch_date ON custody_logs (branch_id, date)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_admin_status_created ON notifications (admin_id, status, created_at DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_emp_status_created ON notifications (employee_id, status, created_at DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_branch_created ON notifications (branch_id, created_at DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_work_sessions_emp_created_live ON work_sessions (employee_id, created_at DESC) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_audit_logs_branch_created ON audit_logs (branch_id, created_at DESC)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_branch_role_live ON employees (branch_id, LOWER(job_role)) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_target_alerts_date_ident ON target_alerts (alert_date DESC, identifier_id)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_investigations_emp_status_live ON investigations (employee_id, status, created_at DESC) WHERE deleted_at IS NULL")
 		// Enable trigram GIN indexes for fast O(log n) ILIKE '%...%' plate & employee name searches
 		if _, trgmErr := rawDB.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm"); trgmErr == nil {
-			rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_vehicles_plate_gin_trgm ON vehicles USING gin (plate_number gin_trgm_ops)")
-			rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_name_gin_trgm ON employees USING gin (name gin_trgm_ops)")
+			_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_vehicles_plate_gin_trgm ON vehicles USING gin (plate_number gin_trgm_ops)")
+			_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_employees_name_gin_trgm ON employees USING gin (name gin_trgm_ops)")
 		}
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_expires_at ON operation_videos (expires_at) WHERE is_deleted = false")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_employee_name ON operation_videos (employee_name)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_order_number ON operation_videos (order_number)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_scratch_rewards_emp_status ON scratch_rewards (employee_id, status) WHERE deleted_at IS NULL")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by char(36)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by char(36)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by_name varchar(100)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by_username varchar(50)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by_name varchar(100)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by_username varchar(50)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_at timestamp with time zone")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_at timestamp with time zone")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS deleted_at timestamp with time zone")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS employee_name varchar(255)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS supervisor_name varchar(100)")
-		rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS national_id varchar(50)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_expires_at ON operation_videos (expires_at) WHERE is_deleted = false")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_employee_name ON operation_videos (employee_name)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_operation_videos_order_number ON operation_videos (order_number)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_scratch_rewards_emp_status ON scratch_rewards (employee_id, status) WHERE deleted_at IS NULL")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by char(36)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by char(36)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by_name varchar(100)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_by_username varchar(50)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by_name varchar(100)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_by_username varchar(50)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS approved_at timestamp with time zone")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS rejected_at timestamp with time zone")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS deleted_at timestamp with time zone")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS employee_name varchar(255)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS supervisor_name varchar(100)")
+		_, _ = rawDB.Exec("ALTER TABLE investigations ADD COLUMN IF NOT EXISTS national_id varchar(50)")
 
 		// Backfill existing investigations with employee and supervisor names if missing
-		rawDB.Exec(`UPDATE investigations SET 
+		_, _ = rawDB.Exec(`UPDATE investigations SET 
 			employee_name = employees.name, 
 			national_id = COALESCE(NULLIF(investigations.national_id, ''), employees.national_id)
 			FROM employees WHERE investigations.employee_id = employees.id AND (investigations.employee_name IS NULL OR investigations.employee_name = '')`)
 
-		rawDB.Exec(`UPDATE investigations SET 
+		_, _ = rawDB.Exec(`UPDATE investigations SET 
 			supervisor_name = admins.name
 			FROM admins WHERE investigations.supervisor_id = admins.id AND (investigations.supervisor_name IS NULL OR investigations.supervisor_name = '')`)
 
-		rawDB.Exec(`UPDATE investigations SET 
+		_, _ = rawDB.Exec(`UPDATE investigations SET 
 			supervisor_name = employees.name
 			FROM employees WHERE investigations.supervisor_id = employees.id AND (investigations.supervisor_name IS NULL OR investigations.supervisor_name = '')`)
 
-		rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS branch_id char(36)")
-		rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS branch_name varchar(100)")
-		rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS employee_name varchar(150)")
-		rawDB.Exec("ALTER TABLE otp_requests ALTER COLUMN employee_id DROP NOT NULL")
-		rawDB.Exec("ALTER TABLE otp_requests ALTER COLUMN employee_name DROP NOT NULL")
-		rawDB.Exec("ALTER TABLE otp_requests DROP CONSTRAINT IF EXISTS fk_otp_requests_employee")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS branch_id char(36)")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS branch_name varchar(100)")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests ADD COLUMN IF NOT EXISTS employee_name varchar(150)")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests ALTER COLUMN employee_id DROP NOT NULL")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests ALTER COLUMN employee_name DROP NOT NULL")
+		_, _ = rawDB.Exec("ALTER TABLE otp_requests DROP CONSTRAINT IF EXISTS fk_otp_requests_employee")
 
 		// Safe DDL for User Linking, Password Reset, Explicit Permissions, and User Avatar
-		rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS avatar text")
-		rawDB.Exec("UPDATE admins SET avatar = google_avatar WHERE (avatar IS NULL OR avatar = '') AND google_avatar IS NOT NULL AND google_avatar != ''")
-		rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS employee_id char(36)")
-		rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS must_change_password boolean DEFAULT false")
-		rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS permissions_configured boolean DEFAULT false")
-		rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS must_change_password boolean DEFAULT false")
-		rawDB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_employee_id ON admins (employee_id) WHERE deleted_at IS NULL AND employee_id IS NOT NULL")
+		_, _ = rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS avatar text")
+		_, _ = rawDB.Exec("UPDATE admins SET avatar = google_avatar WHERE (avatar IS NULL OR avatar = '') AND google_avatar IS NOT NULL AND google_avatar != ''")
+		_, _ = rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS employee_id char(36)")
+		_, _ = rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS must_change_password boolean DEFAULT false")
+		_, _ = rawDB.Exec("ALTER TABLE admins ADD COLUMN IF NOT EXISTS permissions_configured boolean DEFAULT false")
+		_, _ = rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS must_change_password boolean DEFAULT false")
+		_, _ = rawDB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_employee_id ON admins (employee_id) WHERE deleted_at IS NULL AND employee_id IS NOT NULL")
 
-		rawDB.Exec("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS registration_image text")
-		rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS push_token text")
-		rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS device_uuid varchar(100)")
-		rawDB.Exec("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS image_url text")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_date_id ON daily_orders (order_date, identifier_id)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_driver ON daily_orders (driver_id, order_date)")
-		rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_dedup ON daily_orders (order_date, identifier_id, driver_id, app_name)")
+		_, _ = rawDB.Exec("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS registration_image text")
+		_, _ = rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS push_token text")
+		_, _ = rawDB.Exec("ALTER TABLE employees ADD COLUMN IF NOT EXISTS device_uuid varchar(100)")
+		_, _ = rawDB.Exec("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS image_url text")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_date_id ON daily_orders (order_date, identifier_id)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_driver ON daily_orders (driver_id, order_date)")
+		_, _ = rawDB.Exec("CREATE INDEX IF NOT EXISTS idx_daily_orders_dedup ON daily_orders (order_date, identifier_id, driver_id, app_name)")
 
 		// Identifier per app migration:
 		// Drop old single name unique index if exists
-		rawDB.Exec("ALTER TABLE identifiers DROP CONSTRAINT IF EXISTS uni_identifiers_name")
-		rawDB.Exec("DROP INDEX IF EXISTS uni_identifiers_name")
-		rawDB.Exec("DROP INDEX IF EXISTS idx_identifiers_name")
+		_, _ = rawDB.Exec("ALTER TABLE identifiers DROP CONSTRAINT IF EXISTS uni_identifiers_name")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS uni_identifiers_name")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS idx_identifiers_name")
 
 		// Backfill app_name for existing identifiers from their daily orders
-		rawDB.Exec(`
+		_, _ = rawDB.Exec(`
 			UPDATE identifiers i 
 			SET app_name = sub.app_name 
 			FROM (
@@ -185,7 +187,7 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		`)
 
 		// Split any daily orders that belonged to a different app than their identifier's assigned app
-		rawDB.Exec(`
+		_, _ = rawDB.Exec(`
 		DO $$
 		DECLARE
 			r RECORD;
@@ -222,29 +224,27 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		END $$;
 		`)
 
-		rawDB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_identifiers_name_app ON identifiers (LOWER(TRIM(name)), LOWER(TRIM(COALESCE(app_name, ''))))")
+		_, _ = rawDB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_identifiers_name_app ON identifiers (LOWER(TRIM(name)), LOWER(TRIM(COALESCE(app_name, ''))))")
 
 		// ── Vehicle plate_number partial-index migration ──────────────────────────
-		// The old full unique index on plate_number includes soft-deleted rows,
-		// which prevents renaming a plate to one that was previously used by a
-		// deleted vehicle. We convert it to a partial index (WHERE deleted_at IS NULL)
-		// so only active vehicles are constrained, freeing up plate names of
-		// soft-deleted vehicles.
-		rawDB.Exec("DELETE FROM vehicles WHERE deleted_at IS NOT NULL")
-		rawDB.Exec("DROP INDEX IF EXISTS idx_vehicles_plate_number")
-		rawDB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_plate_number ON vehicles (plate_number) WHERE deleted_at IS NULL`)
+		// Convert full unique index on plate_number to a partial index (WHERE deleted_at IS NULL)
+		// so only active vehicles are constrained, preserving soft-deleted records for archive/restore.
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS idx_vehicles_plate_number")
+		_, _ = rawDB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_plate_number ON vehicles (plate_number) WHERE deleted_at IS NULL`)
+
+		ensurePerformanceIndexes(rawDB)
 	}
 
 
 	// One-time cleanup: barcode no longer needs a unique index.
 	// The DDL statements below are PostgreSQL-compatible and safe to re-run.
 	if rawDB, dropErr := db.DB(); dropErr == nil {
-		rawDB.Exec("UPDATE inventory_items SET barcode = '' WHERE barcode IS NULL")
-		rawDB.Exec("DROP INDEX IF EXISTS idx_inventory_items_barcode")
-		rawDB.Exec("DROP INDEX IF EXISTS uni_inventory_items_barcode")
-		rawDB.Exec("UPDATE identifiers SET daily_target = 18 WHERE daily_target = 15 OR daily_target <= 0")
-		rawDB.Exec("UPDATE target_settings SET setting_value = '18' WHERE setting_key = 'DEFAULT_DAILY_TARGET'")
-		rawDB.Exec("UPDATE target_alerts SET target_orders = 18, deficit = 18 - actual_orders WHERE target_orders = 15")
+		_, _ = rawDB.Exec("UPDATE inventory_items SET barcode = '' WHERE barcode IS NULL")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS idx_inventory_items_barcode")
+		_, _ = rawDB.Exec("DROP INDEX IF EXISTS uni_inventory_items_barcode")
+		_, _ = rawDB.Exec("UPDATE identifiers SET daily_target = 18 WHERE daily_target = 15 OR daily_target <= 0")
+		_, _ = rawDB.Exec("UPDATE target_settings SET setting_value = '18' WHERE setting_key = 'DEFAULT_DAILY_TARGET'")
+		_, _ = rawDB.Exec("UPDATE target_alerts SET target_orders = 18, deficit = 18 - actual_orders WHERE target_orders = 15")
 	}
 
 	// Seed default data
@@ -252,7 +252,6 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 	seedRoles(db)
 	seedAdmin(db)
 	seedAppSettings(db)
-	// seedTargetAccounts(db) - disabled to keep only requested primary admin
 	seedTargetSettings(db)
 
 	// Clean any legacy Base64 stored in work_sessions to disk files in background

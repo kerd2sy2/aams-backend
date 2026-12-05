@@ -2,11 +2,10 @@ package attendance
 
 import (
 	"context"
-	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 type AttendanceStatusDTO struct {
@@ -14,11 +13,6 @@ type AttendanceStatusDTO struct {
 	Date       string    `json:"date"`
 	Status     string    `json:"status"`
 	Note       string    `json:"note"`
-}
-
-type IAttendanceContract interface {
-	GetEmployeeAttendanceStatus(ctx context.Context, empID uuid.UUID, date string) (*AttendanceStatusDTO, error)
-	MarkPresent(ctx context.Context, empID uuid.UUID, date string, note string) error
 }
 
 type EmployeeInfo struct {
@@ -48,10 +42,10 @@ type EmployeeFinder interface {
 }
 
 type AttendanceService interface {
-	IAttendanceContract
 	GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error)
 	GetMonthAttendance(ctx context.Context, month string, branchID *uuid.UUID) ([]AttendanceStatusDTO, error)
 	GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error)
+	GetEmployeeBranchID(ctx context.Context, employeeID uuid.UUID) (*uuid.UUID, error)
 	ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error)
 }
 
@@ -67,33 +61,61 @@ func NewAttendanceService(repo AttendanceRepository, employeeFinder EmployeeFind
 	}
 }
 
-func (s *attendanceService) GetMonthAttendance(ctx context.Context, month string, branchID *uuid.UUID) ([]AttendanceStatusDTO, error) {
-	if len(month) < 7 {
-		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		month = time.Now().In(riyadh).Format("2006-01")
+func (s *attendanceService) GetEmployeeBranchID(ctx context.Context, employeeID uuid.UUID) (*uuid.UUID, error) {
+	emp, err := s.employeeFinder.FindEmployeeByID(ctx, employeeID)
+	if err != nil || emp == nil {
+		return nil, ErrEmployeeNotFound
 	}
-	records, err := s.repo.FindByMonth(ctx, month[:7])
+	return emp.BranchID, nil
+}
+
+func normalizeMonthYM(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		return time.Now().In(riyadh).Format("2006-01"), nil
+	}
+	if len(trimmed) < 7 {
+		return "", ErrInvalidDate
+	}
+	ym := trimmed[:7]
+	if _, err := time.Parse("2006-01", ym); err != nil {
+		return "", ErrInvalidDate
+	}
+	return ym, nil
+}
+
+func normalizeDateYMD(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+		nowRiyadh := time.Now().In(riyadh)
+		if nowRiyadh.Hour() < 10 {
+			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
+		}
+		return nowRiyadh.Format("2006-01-02"), nil
+	}
+	if len(trimmed) != 10 {
+		return "", ErrInvalidDate
+	}
+	if _, err := time.Parse("2006-01-02", trimmed); err != nil {
+		return "", ErrInvalidDate
+	}
+	return trimmed, nil
+}
+
+func (s *attendanceService) GetMonthAttendance(ctx context.Context, month string, branchID *uuid.UUID) ([]AttendanceStatusDTO, error) {
+	ym, err := normalizeMonthYM(month)
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.repo.FindByMonth(ctx, ym, branchID)
 	if err != nil {
 		return nil, err
 	}
 
-	var allowed map[uuid.UUID]bool
-	if branchID != nil && *branchID != uuid.Nil {
-		emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
-		if err != nil {
-			return nil, err
-		}
-		allowed = make(map[uuid.UUID]bool, len(emps))
-		for _, e := range emps {
-			allowed[e.ID] = true
-		}
-	}
-
 	out := make([]AttendanceStatusDTO, 0, len(records))
 	for _, r := range records {
-		if allowed != nil && !allowed[r.EmployeeID] {
-			continue
-		}
 		out = append(out, AttendanceStatusDTO{
 			EmployeeID: r.EmployeeID,
 			Date:       r.Date,
@@ -105,10 +127,11 @@ func (s *attendanceService) GetMonthAttendance(ctx context.Context, month string
 }
 
 func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, employeeID uuid.UUID, month string) ([]AttendanceStatusDTO, error) {
-	if len(month) < 7 {
-		month = time.Now().Format("2006-01")
+	ym, err := normalizeMonthYM(month)
+	if err != nil {
+		return nil, err
 	}
-	records, err := s.repo.FindByEmployeeAndMonth(ctx, employeeID, month[:7])
+	records, err := s.repo.FindByEmployeeAndMonth(ctx, employeeID, ym)
 	if err != nil {
 		return nil, err
 	}
@@ -125,21 +148,18 @@ func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, empl
 }
 
 func (s *attendanceService) GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error) {
-	if date == "" {
-		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		nowRiyadh := time.Now().In(riyadh)
-		if nowRiyadh.Hour() < 10 {
-			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
-		}
-		date = nowRiyadh.Format("2006-01-02")
+	cleanDate, err := normalizeDateYMD(date)
+	if err != nil {
+		return nil, err
 	}
+	date = cleanDate
 
 	emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
 	if err != nil {
 		return nil, err
 	}
 
-	existingRecords, err := s.repo.FindByDate(ctx, date)
+	existingRecords, err := s.repo.FindByDate(ctx, date, branchID)
 	if err != nil {
 		return nil, err
 	}
@@ -236,14 +256,11 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 }
 
 func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error) {
-	if date == "" {
-		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		nowRiyadh := time.Now().In(riyadh)
-		if nowRiyadh.Hour() < 10 {
-			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
-		}
-		date = nowRiyadh.Format("2006-01-02")
+	cleanDate, err := normalizeDateYMD(date)
+	if err != nil {
+		return nil, err
 	}
+	date = cleanDate
 
 	attendance := &Attendance{
 		EmployeeID: employeeID,
@@ -272,35 +289,4 @@ func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.U
 		Note:           note,
 		IsManualStatus: true,
 	}, nil
-}
-
-func (s *attendanceService) GetEmployeeAttendanceStatus(ctx context.Context, empID uuid.UUID, date string) (*AttendanceStatusDTO, error) {
-	rec, err := s.repo.FindByEmployeeAndDate(ctx, empID, date)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &AttendanceStatusDTO{
-				EmployeeID: empID,
-				Date:       date,
-				Status:     "absent",
-			}, nil
-		}
-		return nil, err
-	}
-
-	return &AttendanceStatusDTO{
-		EmployeeID: rec.EmployeeID,
-		Date:       rec.Date,
-		Status:     rec.Status,
-		Note:       rec.Note,
-	}, nil
-}
-
-func (s *attendanceService) MarkPresent(ctx context.Context, empID uuid.UUID, date string, note string) error {
-	attendance := &Attendance{
-		EmployeeID: empID,
-		Date:       date,
-		Status:     "present",
-		Note:       note,
-	}
-	return s.repo.Upsert(ctx, attendance)
 }

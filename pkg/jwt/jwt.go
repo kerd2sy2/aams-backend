@@ -9,22 +9,24 @@ import (
 )
 
 type Claims struct {
-	AdminID  uuid.UUID  `json:"admin_id"`
-	Email    string     `json:"email"`
-	Name     string     `json:"name"`
-	Role     string     `json:"role"`
-	BranchID *uuid.UUID `json:"branch_id"`
+	AdminID   uuid.UUID  `json:"admin_id"`
+	Email     string     `json:"email"`
+	Name      string     `json:"name"`
+	Role      string     `json:"role"`
+	BranchID  *uuid.UUID `json:"branch_id"`
+	TokenType string     `json:"token_type,omitempty"`
 	jwt.RegisteredClaims
 }
 
 func GenerateTokens(adminID uuid.UUID, email, name, role string, branchID *uuid.UUID, secret, refreshSecret string) (accessToken string, refreshToken string, err error) {
 	// Access token (valid for 7 days with automatic silent refresh via refresh token)
 	accessClaims := &Claims{
-		AdminID:  adminID,
-		Email:    email,
-		Name:     name,
-		Role:     role,
-		BranchID: branchID,
+		AdminID:   adminID,
+		Email:     email,
+		Name:      name,
+		Role:      role,
+		BranchID:  branchID,
+		TokenType: "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -40,11 +42,12 @@ func GenerateTokens(adminID uuid.UUID, email, name, role string, branchID *uuid.
 
 	// Refresh token (valid for 10 years for permanent session maintenance)
 	refreshClaims := &Claims{
-		AdminID:  adminID,
-		Email:    email,
-		Name:     name,
-		Role:     role,
-		BranchID: branchID,
+		AdminID:   adminID,
+		Email:     email,
+		Name:      name,
+		Role:      role,
+		BranchID:  branchID,
+		TokenType: "refresh",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(10 * 365 * 24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -64,9 +67,10 @@ func GenerateTokens(adminID uuid.UUID, email, name, role string, branchID *uuid.
 func GenerateToken(adminID uuid.UUID, email, role, secret string) (string, time.Time, error) {
 	expTime := time.Now().Add(365 * 24 * time.Hour)
 	claims := &Claims{
-		AdminID:  adminID,
-		Email:    email,
-		Role:     role,
+		AdminID:   adminID,
+		Email:     email,
+		Role:      role,
+		TokenType: "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -98,31 +102,30 @@ func ValidateToken(tokenStr, secret string) (*Claims, error) {
 	return claims, nil
 }
 
-// ValidateTokenForRefresh verifies the cryptographic signature of a token (using secret or refreshSecret)
-// while allowing expired tokens to be refreshed as long as their signature and AdminID claim are valid.
-func ValidateTokenForRefresh(tokenStr, secret, refreshSecret string) (*Claims, error) {
-	secrets := []string{secret}
-	if refreshSecret != "" && refreshSecret != secret {
-		secrets = append(secrets, refreshSecret)
+// ValidateTokenForRefresh verifies a refresh token strictly against refreshSecret with standard
+// expiration/not-before claims validation, and rejects access tokens.
+func ValidateTokenForRefresh(tokenStr, _ string, refreshSecret string) (*Claims, error) {
+	if refreshSecret == "" {
+		return nil, errors.New("refresh secret not configured")
 	}
 
-	for _, s := range secrets {
-		if s == "" {
-			continue
+	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, errors.New("unexpected signing method")
 		}
-		parser := jwt.NewParser(jwt.WithoutClaimsValidation())
-		token, err := parser.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, errors.New("unexpected signing method")
-			}
-			return []byte(s), nil
-		})
-		if err == nil && token != nil && token.Valid {
-			if claims, ok := token.Claims.(*Claims); ok && claims.AdminID != uuid.Nil {
-				return claims, nil
-			}
-		}
+		return []byte(refreshSecret), nil
+	})
+	if err != nil || token == nil || !token.Valid {
+		return nil, errors.New("invalid refresh token")
 	}
 
-	return nil, errors.New("invalid refresh token")
+	claims, ok := token.Claims.(*Claims)
+	if !ok || claims.AdminID == uuid.Nil {
+		return nil, errors.New("invalid refresh token")
+	}
+	if claims.TokenType == "access" {
+		return nil, errors.New("access token cannot be used as refresh token")
+	}
+
+	return claims, nil
 }

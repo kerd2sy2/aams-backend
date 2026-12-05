@@ -10,11 +10,10 @@ import (
 
 type AttendanceRepository interface {
 	Upsert(ctx context.Context, attendance *Attendance) error
-	FindByDate(ctx context.Context, date string) ([]Attendance, error)
-	FindByMonth(ctx context.Context, monthPrefix string) ([]Attendance, error)
+	FindByDate(ctx context.Context, date string, branchID *uuid.UUID) ([]Attendance, error)
+	FindByMonth(ctx context.Context, monthPrefix string, branchID *uuid.UUID) ([]Attendance, error)
 	FindByEmployeeAndDate(ctx context.Context, employeeID uuid.UUID, date string) (*Attendance, error)
 	FindByEmployeeAndMonth(ctx context.Context, employeeID uuid.UUID, monthPrefix string) ([]Attendance, error)
-	DeleteByEmployeeAndDate(ctx context.Context, employeeID uuid.UUID, date string) error
 }
 
 type gormAttendanceRepository struct {
@@ -35,15 +34,25 @@ func (r *gormAttendanceRepository) Upsert(ctx context.Context, attendance *Atten
 	}).Create(attendance).Error
 }
 
-func (r *gormAttendanceRepository) FindByDate(ctx context.Context, date string) ([]Attendance, error) {
+func (r *gormAttendanceRepository) FindByDate(ctx context.Context, date string, branchID *uuid.UUID) ([]Attendance, error) {
 	var records []Attendance
-	err := r.db.WithContext(ctx).Where("date = ?", date).Find(&records).Error
+	q := r.db.WithContext(ctx).Model(&Attendance{}).Where("attendances.date = ?", date)
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Joins("JOIN employees ON employees.id = attendances.employee_id").
+			Where("employees.branch_id = ?", *branchID)
+	}
+	err := q.Find(&records).Error
 	return records, err
 }
 
-func (r *gormAttendanceRepository) FindByMonth(ctx context.Context, monthPrefix string) ([]Attendance, error) {
+func (r *gormAttendanceRepository) FindByMonth(ctx context.Context, monthPrefix string, branchID *uuid.UUID) ([]Attendance, error) {
 	var records []Attendance
-	err := r.db.WithContext(ctx).Where("date LIKE ?", monthPrefix+"%").Find(&records).Error
+	q := r.db.WithContext(ctx).Model(&Attendance{}).Where("attendances.date LIKE ?", monthPrefix+"%")
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Joins("JOIN employees ON employees.id = attendances.employee_id").
+			Where("employees.branch_id = ?", *branchID)
+	}
+	err := q.Find(&records).Error
 	return records, err
 }
 
@@ -60,8 +69,4 @@ func (r *gormAttendanceRepository) FindByEmployeeAndMonth(ctx context.Context, e
 	var records []Attendance
 	err := r.db.WithContext(ctx).Where("employee_id = ? AND date LIKE ?", employeeID, monthPrefix+"%").Find(&records).Error
 	return records, err
-}
-
-func (r *gormAttendanceRepository) DeleteByEmployeeAndDate(ctx context.Context, employeeID uuid.UUID, date string) error {
-	return r.db.WithContext(ctx).Where("employee_id = ? AND date = ?", employeeID, date).Delete(&Attendance{}).Error
 }

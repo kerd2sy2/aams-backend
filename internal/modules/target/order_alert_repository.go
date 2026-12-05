@@ -65,16 +65,6 @@ func (r *gormTargetRepository) GetOrdersForIdentifierMonth(ctx context.Context, 
 	return orders, err
 }
 
-func (r *gormTargetRepository) GetOrdersSummaryByDateRange(ctx context.Context, startDate, endDate string) (int, error) {
-	var total int
-	row := r.db.WithContext(ctx).Model(&DailyOrder{}).
-		Select("COALESCE(SUM(orders_count), 0)").
-		Where("order_date >= ? AND order_date <= ?", startDate, endDate).
-		Row()
-	err := row.Scan(&total)
-	return total, err
-}
-
 func (r *gormTargetRepository) CreateImportBatch(ctx context.Context, batch *ImportBatch) error {
 	return r.db.WithContext(ctx).Create(batch).Error
 }
@@ -90,14 +80,6 @@ func (r *gormTargetRepository) ListImportBatches(ctx context.Context, limit int)
 	}
 	err := r.db.WithContext(ctx).Order("created_at DESC").Limit(limit).Find(&list).Error
 	return list, err
-}
-
-func (r *gormTargetRepository) FindImportBatchByID(ctx context.Context, id uuid.UUID) (*ImportBatch, error) {
-	var b ImportBatch
-	if err := r.db.WithContext(ctx).First(&b, "id = ?", id).Error; err != nil {
-		return nil, err
-	}
-	return &b, nil
 }
 
 func (r *gormTargetRepository) DeleteImportBatch(ctx context.Context, id uuid.UUID) error {

@@ -3,15 +3,22 @@ package hr_legal
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 func (s *hrLegalService) CreateFuelLog(ctx context.Context, req CreateFuelLogRequest, adminBranchID *uuid.UUID) (*FuelLog, error) {
-	branchID := req.BranchID
-	if branchID == nil && adminBranchID != nil {
-		branchID = adminBranchID
+	if math.IsNaN(req.Amount) || math.IsInf(req.Amount, 0) || req.Amount <= 0 {
+		return nil, errors.New("قيمة الوقود يجب أن تكون أكبر من صفر")
+	}
+	if math.IsNaN(req.Liters) || math.IsInf(req.Liters, 0) || req.Liters < 0 {
+		return nil, errors.New("عدد اللترات غير صالح")
+	}
+	branchID := adminBranchID
+	if branchID == nil && req.BranchID != nil {
+		branchID = req.BranchID
 	}
 
 	var fuelDate time.Time
@@ -58,9 +65,15 @@ func (s *hrLegalService) UpdateFuelLog(ctx context.Context, id uuid.UUID, req Up
 		log.VehiclePlate = *req.VehiclePlate
 	}
 	if req.Amount != nil {
+		if math.IsNaN(*req.Amount) || math.IsInf(*req.Amount, 0) || *req.Amount <= 0 {
+			return nil, errors.New("قيمة الوقود يجب أن تكون أكبر من صفر")
+		}
 		log.Amount = *req.Amount
 	}
 	if req.Liters != nil {
+		if math.IsNaN(*req.Liters) || math.IsInf(*req.Liters, 0) || *req.Liters < 0 {
+			return nil, errors.New("عدد اللترات غير صالح")
+		}
 		log.Liters = *req.Liters
 	}
 	if req.FuelDate != nil && *req.FuelDate != "" {
@@ -97,41 +110,4 @@ func (s *hrLegalService) GetAllFuelLogs(ctx context.Context, filter FuelLogFilte
 		filter.BranchID = adminBranchID
 	}
 	return s.repo.FindFuelLogs(ctx, filter)
-}
-
-// ------------------------------------------------------------------
-// Contract implementations
-// ------------------------------------------------------------------
-func (s *hrLegalService) CheckEmployeeOnLeave(ctx context.Context, empID uuid.UUID, date time.Time) (*LeaveCheckDTO, error) {
-	dStr := date.Format("2006-01-02")
-	lr, err := s.repo.FindActiveLeave(ctx, empID, dStr)
-	if err != nil || lr == nil {
-		return &LeaveCheckDTO{
-			EmployeeID: empID,
-			IsOnLeave:  false,
-		}, nil
-	}
-
-	t1, _ := time.Parse("2006-01-02", lr.StartDate)
-	t2, _ := time.Parse("2006-01-02", lr.EndDate)
-
-	return &LeaveCheckDTO{
-		EmployeeID: empID,
-		IsOnLeave:  true,
-		LeaveType:  lr.LeaveType,
-		StartDate:  t1,
-		EndDate:    t2,
-	}, nil
-}
-
-func (s *hrLegalService) GetPendingRequestsCount(ctx context.Context) (investigations int64, leaves int64, err error) {
-	invCount, err1 := s.repo.CountPendingInvestigations(ctx)
-	leaveCount, err2 := s.repo.CountPendingLeaveRequests(ctx)
-	if err1 != nil {
-		return 0, 0, err1
-	}
-	if err2 != nil {
-		return 0, 0, err2
-	}
-	return invCount, leaveCount, nil
 }

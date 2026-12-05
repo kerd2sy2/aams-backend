@@ -1,7 +1,6 @@
 package custody
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -98,13 +97,16 @@ type CustodyLogFilter struct {
 }
 
 func (f *CustodyLogFilter) GetEffectiveLimit() int {
+	limit := 50
 	if f.PageSize > 0 {
-		return f.PageSize
+		limit = f.PageSize
+	} else if f.Limit > 0 {
+		limit = f.Limit
 	}
-	if f.Limit > 0 {
-		return f.Limit
+	if limit > 200 {
+		limit = 200
 	}
-	return 50
+	return limit
 }
 
 func (f *CustodyLogFilter) GetEffectivePage() int {
@@ -112,18 +114,4 @@ func (f *CustodyLogFilter) GetEffectivePage() int {
 		return 1
 	}
 	return f.Page
-}
-
-type CustodySummaryDTO struct {
-	DayID          uuid.UUID  `json:"day_id"`
-	BranchID       *uuid.UUID `json:"branch_id"`
-	Date           string     `json:"date"`
-	OpeningBalance float64    `json:"opening_balance"`
-	AddedAmount    float64    `json:"added_amount"`
-	TotalExpenses  float64    `json:"total_expenses"`
-	ClosingBalance float64    `json:"closing_balance"`
-}
-
-type ICustodyContract interface {
-	GetDaySummary(ctx context.Context, branchID *uuid.UUID, date string) (*CustodySummaryDTO, error)
 }

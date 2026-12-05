@@ -12,8 +12,8 @@ type SystemRepository interface {
 	CreateAuditLog(ctx context.Context, log *AuditLog) error
 	FindAuditLogs(ctx context.Context, branchID *uuid.UUID, page, limit int) ([]AuditLog, int64, error)
 	GetLatestAuditLogs(ctx context.Context, limit int, branchID *uuid.UUID) ([]AuditLog, error)
-	DeleteAuditLog(ctx context.Context, id uuid.UUID) error
-	BulkDeleteAuditLogs(ctx context.Context, ids []uuid.UUID) error
+	DeleteAuditLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID) error
+	BulkDeleteAuditLogs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) error
 	ClearAuditLogs(ctx context.Context, branchID *uuid.UUID) error
 
 	// Settings
@@ -24,7 +24,7 @@ type SystemRepository interface {
 	// Notifications
 	FindNotificationsByAdmin(ctx context.Context, adminID uuid.UUID, branchID *uuid.UUID, status string, portal string) ([]Notification, error)
 	FindNotificationsByEmployee(ctx context.Context, empID uuid.UUID, status string, portal string) ([]Notification, error)
-	MarkNotificationAsRead(ctx context.Context, id uuid.UUID, adminID uuid.UUID) error
+	MarkNotificationAsRead(ctx context.Context, id uuid.UUID, actorID uuid.UUID, branchID *uuid.UUID) error
 	MarkAllNotificationsAsRead(ctx context.Context, adminID uuid.UUID) error
 	ClearAllNotifications(ctx context.Context, actorID uuid.UUID) error
 	CreateNotification(ctx context.Context, notif *Notification) error
@@ -32,10 +32,10 @@ type SystemRepository interface {
 
 	// Archive
 	GetArchivedItems(ctx context.Context, filter ArchiveFilter) ([]ArchivedItemDTO, int64, ArchiveStatsDTO, error)
-	RestoreItem(ctx context.Context, itemType string, id uuid.UUID) error
-	PermanentDeleteItem(ctx context.Context, itemType string, id uuid.UUID) error
-	BulkRestoreItems(ctx context.Context, itemType string, ids []uuid.UUID) error
-	BulkPermanentDeleteItems(ctx context.Context, itemType string, ids []uuid.UUID) error
+	RestoreItem(ctx context.Context, itemType string, id uuid.UUID, branchID *uuid.UUID) error
+	PermanentDeleteItem(ctx context.Context, itemType string, id uuid.UUID, branchID *uuid.UUID) error
+	BulkRestoreItems(ctx context.Context, itemType string, ids []uuid.UUID, branchID *uuid.UUID) error
+	BulkPermanentDeleteItems(ctx context.Context, itemType string, ids []uuid.UUID, branchID *uuid.UUID) error
 
 	// Dashboard & Stats
 	GetDashboardStats(ctx context.Context, branchID *uuid.UUID) (*DashboardStatsResponse, error)
@@ -52,7 +52,7 @@ func NewSystemRepository(db *gorm.DB) SystemRepository {
 }
 
 func (r *gormSystemRepository) likeOperator() string {
-	if r.db != nil && r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" {
+	if r.db != nil && r.db.Dialector != nil && r.db.Name() == "postgres" {
 		return "ILIKE"
 	}
 	return "LIKE"

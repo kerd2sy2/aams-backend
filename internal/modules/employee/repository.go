@@ -9,6 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
 type EmployeeRepository interface {
 	Create(ctx context.Context, emp *Employee) error
 	Update(ctx context.Context, emp *Employee) error
@@ -92,7 +97,7 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 
 	q := r.db.WithContext(ctx).Model(&Employee{})
 	if filter.Search != "" {
-		s := "%" + strings.ToLower(filter.Search) + "%"
+		s := "%" + escapeLike(strings.ToLower(filter.Search)) + "%"
 		q = q.Where("LOWER(name) LIKE ? OR national_id LIKE ? OR phone LIKE ? OR employee_number LIKE ? OR application_id LIKE ?", s, s, s, s, s)
 	} else {
 		// Exclude test/demo accounts from default real employee listings & counts (still reachable via direct URL or search)
@@ -117,13 +122,15 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 
 	if filter.Limit <= 0 {
 		filter.Limit = 10
+	} else if filter.Limit > 200 {
+		filter.Limit = 200
 	}
 	if filter.Page <= 0 {
 		filter.Page = 1
 	}
 	offset := (filter.Page - 1) * filter.Limit
 
-	isPostgres := r.db != nil && r.db.Dialector != nil && r.db.Dialector.Name() == "postgres"
+	isPostgres := r.db != nil && r.db.Dialector != nil && r.db.Name() == "postgres"
 	var orderClause string
 	if isPostgres {
 		orderClause = "NULLIF(regexp_replace(key_number, '\\D', '', 'g'), '')::numeric ASC NULLS LAST, name ASC"
@@ -193,7 +200,7 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 
 func (r *gormEmployeeRepository) Search(ctx context.Context, query string, branchID *uuid.UUID) ([]Employee, error) {
 	var emps []Employee
-	s := "%" + strings.ToLower(query) + "%"
+	s := "%" + escapeLike(strings.ToLower(query)) + "%"
 	q := r.db.WithContext(ctx).Where("LOWER(name) LIKE ? OR national_id LIKE ? OR phone LIKE ? OR motorcycle_number LIKE ? OR employee_number LIKE ? OR application_id LIKE ?", s, s, s, s, s, s)
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("branch_id = ?", *branchID)

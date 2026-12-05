@@ -53,10 +53,11 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 	isDemoPass := (cleanPassword == "1234" || cleanPassword == "123456" || cleanPassword == "0000" || cleanPassword == "596")
 	if demoEnabled && isDemoUser && isDemoPass {
 		demoID := uuid.MustParse("00000000-0000-0000-0000-000001234596")
-		token, exp, err := jwt.GenerateToken(demoID, "demo.driver@kerd2sy.com", "EMPLOYEE", s.cfg.JWTSecret)
+		token, refreshToken, err := jwt.GenerateTokens(demoID, "demo.driver@kerd2sy.com", "تست جوجل", "EMPLOYEE", nil, s.cfg.JWTSecret, s.cfg.JWTRefreshSecret)
 		if err != nil {
 			return nil, err
 		}
+		exp := time.Now().Add(7 * 24 * time.Hour)
 		demoEmp := map[string]interface{}{
 			"id":                demoID.String(),
 			"name":              "تست جوجل",
@@ -76,7 +77,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 		return &LoginResponse{
 			Token:                 token,
 			AccessToken:           token,
-			RefreshToken:          token,
+			RefreshToken:          refreshToken,
 			ExpiresAt:             exp,
 			Type:                  "employee",
 			IsEmployee:            true,
@@ -96,39 +97,11 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 		if empMap, empErr := s.adminRepo.FindEmployeeByLogin(ctx, userKey); empErr == nil && empMap != nil {
 			pwdHash, _ := empMap["password_hash"].(string)
 			pwdHash = strings.TrimSpace(pwdHash)
-			mustChange, _ := empMap["must_change_password"].(bool)
-			natID, _ := empMap["national_id"].(string)
-			phoneVal, _ := empMap["phone"].(string)
 
 			matched := false
-
 			if pwdHash != "" {
 				if err := bcrypt.CompareHashAndPassword([]byte(pwdHash), []byte(cleanPassword)); err == nil {
 					matched = true
-				}
-			}
-
-			// Allow default last-4-digits fallback ONLY when no custom password is finalized yet (pwdHash == "" or must_change_password == true).
-			// Once the employee changes their password (must_change_password == false && pwdHash != ""), strictly reject last 4 digits!
-			if !matched && (pwdHash == "" || mustChange) {
-				if phoneVal != "" {
-					phoneDigits := extractDigits(phoneVal)
-					if len(phoneDigits) >= 4 && cleanPassword == phoneDigits[len(phoneDigits)-4:] {
-						matched = true
-					}
-				}
-
-				if !matched && len(cleanUserDigits) >= 4 {
-					if cleanPassword == cleanUserDigits[len(cleanUserDigits)-4:] {
-						matched = true
-					}
-				}
-
-				if !matched && natID != "" {
-					natDigits := extractDigits(natID)
-					if len(natDigits) >= 4 && cleanPassword == natDigits[len(natDigits)-4:] {
-						matched = true
-					}
 				}
 			}
 
@@ -161,10 +134,8 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 		return nil, errors.New("رقم الجوال أو كلمة المرور غير صحيحة")
 	}
 
-	// Verify Admin password:
+	// Verify Admin password strictly against stored bcrypt hash (or linked employee's bcrypt hash)
 	adminPasswordMatched := false
-	hasCustomAdminPassword := strings.TrimSpace(admin.Password) != "" && !admin.MustChangePassword
-
 	if strings.TrimSpace(admin.Password) != "" {
 		if err := bcrypt.CompareHashAndPassword([]byte(admin.Password), []byte(cleanPassword)); err == nil {
 			adminPasswordMatched = true
@@ -176,52 +147,11 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 		linkedEmpMap, _ = s.adminRepo.FindEmployeeByLogin(ctx, admin.EmployeeID.String())
 	}
 
-	// If linked employee has a finalized custom bcrypt password set (e.g. via mobile app), accept that hash too
-	linkedEmpHasCustomPwd := false
-	if linkedEmpMap != nil {
-		empMustChange, _ := linkedEmpMap["must_change_password"].(bool)
+	if linkedEmpMap != nil && !adminPasswordMatched {
 		if empHash, ok := linkedEmpMap["password_hash"].(string); ok && strings.TrimSpace(empHash) != "" {
-			if !empMustChange {
-				linkedEmpHasCustomPwd = true
-			}
-			if !adminPasswordMatched {
-				if err := bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(empHash)), []byte(cleanPassword)); err == nil {
-					adminPasswordMatched = true
-				}
-			}
-		}
-	}
-
-	// Only allow last-4-digits fallback when NO custom password has been set yet
-	allowDefaultLast4Fallback := !hasCustomAdminPassword && !linkedEmpHasCustomPwd
-
-	if allowDefaultLast4Fallback && !adminPasswordMatched && admin.Phone != "" {
-		adminPhoneDigits := extractDigits(admin.Phone)
-		if len(adminPhoneDigits) >= 4 && cleanPassword == adminPhoneDigits[len(adminPhoneDigits)-4:] {
-			adminPasswordMatched = true
-		}
-	}
-
-	if allowDefaultLast4Fallback && !adminPasswordMatched && linkedEmpMap != nil {
-		if phoneVal, ok := linkedEmpMap["phone"].(string); ok && phoneVal != "" {
-			empPhoneDigits := extractDigits(phoneVal)
-			if len(empPhoneDigits) >= 4 && cleanPassword == empPhoneDigits[len(empPhoneDigits)-4:] {
+			if err := bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(empHash)), []byte(cleanPassword)); err == nil {
 				adminPasswordMatched = true
 			}
-		}
-		if !adminPasswordMatched {
-			if natID, ok := linkedEmpMap["national_id"].(string); ok && natID != "" {
-				empNatDigits := extractDigits(natID)
-				if len(empNatDigits) >= 4 && cleanPassword == empNatDigits[len(empNatDigits)-4:] {
-					adminPasswordMatched = true
-				}
-			}
-		}
-	}
-
-	if allowDefaultLast4Fallback && !adminPasswordMatched && len(cleanUserDigits) >= 4 {
-		if cleanPassword == cleanUserDigits[len(cleanUserDigits)-4:] {
-			adminPasswordMatched = true
 		}
 	}
 
@@ -269,15 +199,12 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (*L
 
 	admin, err := s.adminRepo.FindByID(ctx, claims.AdminID)
 	if err != nil || admin == nil {
-		// Fallback to Employee (Delegate) refresh if user is in employees table
+		// Fallback to Employee (Delegate) refresh strictly by verified AdminID
 		empMap, empErr := s.adminRepo.FindEmployeeByLogin(ctx, claims.AdminID.String())
-		if (empErr != nil || empMap == nil) && claims.Email != "" {
-			empMap, empErr = s.adminRepo.FindEmployeeByLogin(ctx, claims.Email)
-		}
 		if empErr == nil && empMap != nil {
 			if rawChangedAt, ok := empMap["password_changed_at"]; ok && rawChangedAt != nil {
 				if changedAt, ok := rawChangedAt.(*time.Time); ok && changedAt != nil && !changedAt.IsZero() {
-					if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(changedAt.Add(-2*time.Second)) {
+					if claims.IssuedAt == nil || claims.IssuedAt.Before(changedAt.Add(-2*time.Second)) {
 						return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
 					}
 				}
@@ -306,7 +233,7 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (*L
 	}
 
 	if admin.PasswordChangedAt != nil && !admin.PasswordChangedAt.IsZero() {
-		if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
+		if claims.IssuedAt == nil || claims.IssuedAt.Before(admin.PasswordChangedAt.Add(-2*time.Second)) {
 			return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
 		}
 	}
@@ -319,7 +246,7 @@ func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (*L
 		if empMap, empErr := s.adminRepo.FindEmployeeByLogin(ctx, admin.EmployeeID.String()); empErr == nil && empMap != nil {
 			if rawChangedAt, ok := empMap["password_changed_at"]; ok && rawChangedAt != nil {
 				if changedAt, ok := rawChangedAt.(*time.Time); ok && changedAt != nil && !changedAt.IsZero() {
-					if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(changedAt.Add(-2*time.Second)) {
+					if claims.IssuedAt == nil || claims.IssuedAt.Before(changedAt.Add(-2*time.Second)) {
 						return nil, errors.New("تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى")
 					}
 				}
@@ -403,32 +330,37 @@ func (s *authService) GetAdminByID(ctx context.Context, id uuid.UUID) (*AdminDTO
 	}, nil
 }
 
-func (s *authService) GetAdminByEmail(ctx context.Context, email string) (*AdminDTO, error) {
-	a, err := s.adminRepo.FindByEmail(ctx, email)
-	if err != nil {
-		return nil, err
+func isSafeAvatarValue(avatar string) bool {
+	if avatar == "" || len(avatar) > 512*1024 {
+		return false
 	}
-	return s.GetAdminByID(ctx, a.ID)
+	low := strings.ToLower(avatar)
+	if strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "/uploads/") {
+		return len(avatar) <= 2048
+	}
+	if strings.HasPrefix(low, "data:image/png;base64,") ||
+		strings.HasPrefix(low, "data:image/jpeg;base64,") ||
+		strings.HasPrefix(low, "data:image/jpg;base64,") ||
+		strings.HasPrefix(low, "data:image/webp;base64,") {
+		return true
+	}
+	return false
 }
 
-func (s *authService) HasPermission(ctx context.Context, adminID uuid.UUID, permission string) (bool, error) {
-	a, err := s.adminRepo.FindByID(ctx, adminID)
+func (s *authService) UpdateAvatar(ctx context.Context, adminID uuid.UUID, avatar string) error {
+	admin, err := s.adminRepo.FindByID(ctx, adminID)
 	if err != nil {
-		return false, err
+		return errors.New("المستخدم غير موجود")
 	}
-	if strings.EqualFold(a.Role, "SUPER_ADMIN") {
-		return true, nil
+	cleanAvatar := strings.TrimSpace(avatar)
+	if !isSafeAvatarValue(cleanAvatar) {
+		return errors.New("رابط أو صيغة الصورة غير صالحة")
 	}
-	var perms []string
-	if a.Permissions != "" {
-		_ = json.Unmarshal([]byte(a.Permissions), &perms)
+	admin.Avatar = cleanAvatar
+	if admin.GoogleAvatar == "" {
+		admin.GoogleAvatar = cleanAvatar
 	}
-	for _, p := range perms {
-		if p == "*" || p == permission {
-			return true, nil
-		}
-	}
-	return false, nil
+	return s.adminRepo.Update(ctx, admin)
 }
 
 // OTPService

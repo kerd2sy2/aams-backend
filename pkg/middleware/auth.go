@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"delivery-backend/internal/domain"
@@ -28,6 +29,7 @@ type cachedAuthSession struct {
 	admin                 *domain.Admin
 	employee              *domain.Employee
 	isEmployee            bool
+	epoch                 uint64
 	cachedAt              time.Time
 }
 
@@ -35,6 +37,7 @@ var (
 	authSessionCache sync.Map
 	authLookupLocks  [64]sync.Mutex
 	authCacheTTL     = 5 * time.Minute
+	authCacheEpoch   atomic.Uint64
 )
 
 func init() {
@@ -68,6 +71,15 @@ func InvalidateAuthCache(id uuid.UUID) {
 	})
 }
 
+// InvalidateAllAuthCache clears all cached auth sessions (e.g. after role permission updates).
+func InvalidateAllAuthCache() {
+	authCacheEpoch.Add(1)
+	authSessionCache.Range(func(key, _ interface{}) bool {
+		authSessionCache.Delete(key)
+		return true
+	})
+}
+
 func isTokenRevokedByPasswordChange(claims *jwt.Claims, passwordChangedAt *time.Time) bool {
 	if passwordChangedAt == nil || passwordChangedAt.IsZero() {
 		return false
@@ -75,7 +87,7 @@ func isTokenRevokedByPasswordChange(claims *jwt.Claims, passwordChangedAt *time.
 	if claims == nil || claims.IssuedAt == nil {
 		return true
 	}
-	return claims.IssuedAt.Time.Before(passwordChangedAt.Add(-2 * time.Second))
+	return claims.IssuedAt.Before(passwordChangedAt.Add(-2 * time.Second))
 }
 
 func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo repository.EmployeeRepository) gin.HandlerFunc {
@@ -88,12 +100,12 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				tokenStr = parts[1]
 			}
 		}
-		// Security: Restrict query parameter tokens exclusively to media streaming paths
+		// Security: Restrict query parameter tokens exclusively to GET/HEAD media streaming endpoints
 		// where browser/native video players cannot supply custom Authorization headers.
 		if tokenStr == "" {
 			reqPath := c.Request.URL.Path
-			isMediaStreamPath := strings.HasPrefix(reqPath, "/api/v1/operation-videos/") ||
-				strings.HasSuffix(reqPath, "/stream")
+			isReadMethod := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
+			isMediaStreamPath := isReadMethod && strings.HasSuffix(reqPath, "/stream")
 
 			if isMediaStreamPath {
 				tokenStr = c.Query("token")
@@ -124,10 +136,18 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 			c.Abort()
 			return
 		}
+		if claims.TokenType == "refresh" {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": "لا يمكن استخدام رمز التحديث للمصادقة المباشرة",
+			})
+			c.Abort()
+			return
+		}
 
+		currentEpoch := authCacheEpoch.Load()
 		// Fast path: Check in-memory session cache to avoid hammering PostgreSQL on every request
 		if val, ok := authSessionCache.Load(claims.AdminID); ok {
-			if sess, ok := val.(*cachedAuthSession); ok && time.Since(sess.cachedAt) < authCacheTTL {
+			if sess, ok := val.(*cachedAuthSession); ok && sess.epoch == currentEpoch && time.Since(sess.cachedAt) < authCacheTTL {
 				if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
 					c.JSON(http.StatusUnauthorized, gin.H{
 						"error": "تم تغيير كلمة المرور، يرجى تسجيل الدخول مرة أخرى",
@@ -147,7 +167,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 
 		// Double-check cache after acquiring lock
 		if val, ok := authSessionCache.Load(claims.AdminID); ok {
-			if sess, ok := val.(*cachedAuthSession); ok && time.Since(sess.cachedAt) < authCacheTTL {
+			if sess, ok := val.(*cachedAuthSession); ok && sess.epoch == currentEpoch && time.Since(sess.cachedAt) < authCacheTTL {
 				authLookupLocks[lockIdx].Unlock()
 				if isTokenRevokedByPasswordChange(claims, sess.passwordChangedAt) {
 					c.JSON(http.StatusUnauthorized, gin.H{
@@ -213,6 +233,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 				admin:                 admin,
 				employee:              linkedEmpForSession,
 				isEmployee:            false,
+				epoch:                 currentEpoch,
 				cachedAt:              time.Now(),
 			}
 			authSessionCache.Store(claims.AdminID, sess)
@@ -313,6 +334,7 @@ func AuthMiddleware(secret string, adminRepo repository.AdminRepository, empRepo
 					admin:                 syntheticAdmin,
 					employee:              emp,
 					isEmployee:            true,
+					epoch:                 currentEpoch,
 					cachedAt:              time.Now(),
 				}
 				authSessionCache.Store(claims.AdminID, sess)

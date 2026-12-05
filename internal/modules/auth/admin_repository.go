@@ -113,15 +113,6 @@ func (r *gormAdminRepository) FindByLogin(ctx context.Context, userKey string, p
 	return &a, nil
 }
 
-func (r *gormAdminRepository) FindByGoogleID(ctx context.Context, googleID string) (*Admin, error) {
-	var a Admin
-	err := r.db.WithContext(ctx).Preload("RoleObj").Preload("Branch").Where("google_id = ?", googleID).First(&a).Error
-	if err != nil {
-		return nil, err
-	}
-	return &a, nil
-}
-
 func (r *gormAdminRepository) FindAll(ctx context.Context) ([]Admin, error) {
 	var list []Admin
 	err := r.db.WithContext(ctx).Preload("RoleObj").Preload("Branch").Order("created_at DESC").Find(&list).Error

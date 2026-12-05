@@ -1,8 +1,10 @@
 package config
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -61,6 +63,18 @@ func LoadConfig() *Config {
 	}
 	if jwtRefreshSecret == "" {
 		panic("FATAL: JWT_REFRESH_SECRET environment variable is required and must not be empty")
+	}
+	if len(jwtSecret) < 32 {
+		log.Println("[SECURITY WARNING] JWT_SECRET is shorter than 32 characters; use at least 32 random bytes in production")
+	}
+	if len(jwtRefreshSecret) < 32 {
+		log.Println("[SECURITY WARNING] JWT_REFRESH_SECRET is shorter than 32 characters; use at least 32 random bytes in production")
+	}
+	if jwtSecret == jwtRefreshSecret {
+		log.Println("[SECURITY WARNING] JWT_SECRET and JWT_REFRESH_SECRET should be distinct secrets")
+	}
+	if strings.EqualFold(dbSSLMode, "disable") && dbHost != "localhost" && dbHost != "127.0.0.1" && dbHost != "::1" {
+		log.Printf("[SECURITY WARNING] DB_SSLMODE=disable for non-loopback DB_HOST=%q", dbHost)
 	}
 
 	return &Config{

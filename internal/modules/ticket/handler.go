@@ -1,8 +1,10 @@
 package ticket
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"delivery-backend/pkg/middleware"
 )
 
 func isFieldEmployeeCaller(c *gin.Context) (uuid.UUID, bool) {
@@ -36,6 +40,12 @@ func NewSupportTicketHandler(ticketService SupportTicketService) *SupportTicketH
 }
 
 func (h *SupportTicketHandler) Create(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
 	var req CreateSupportTicketRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
@@ -44,12 +54,21 @@ func (h *SupportTicketHandler) Create(c *gin.Context) {
 
 	enforceCooldown := false
 	var branchID *uuid.UUID
+	if !scope.IsGlobal {
+		branchID = scope.BranchID
+	}
+
 	if empUUID, isFieldEmp := isFieldEmployeeCaller(c); isFieldEmp {
 		req.EmployeeID = &empUUID
 		enforceCooldown = true
-	} else if bID, exists := c.Get("branch_id"); exists && bID != nil {
-		if val, ok := bID.(uuid.UUID); ok {
-			branchID = &val
+		if scope.BranchID != nil {
+			branchID = scope.BranchID
+		}
+	} else if !scope.IsGlobal && req.EmployeeID != nil && *req.EmployeeID != uuid.Nil {
+		empBranchID, bErr := h.ticketService.GetEmployeeBranchID(c.Request.Context(), *req.EmployeeID)
+		if bErr != nil || !scope.AllowsBranch(empBranchID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الموظف تابع لفرع آخر"})
+			return
 		}
 	}
 
@@ -64,6 +83,29 @@ func (h *SupportTicketHandler) Create(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, ticket)
+}
+
+func isValidTicketAttachmentMagic(ext string, head []byte) bool {
+	if len(head) < 4 {
+		return false
+	}
+	mime := http.DetectContentType(head)
+	switch ext {
+	case ".jpg", ".jpeg":
+		return mime == "image/jpeg"
+	case ".png":
+		return mime == "image/png"
+	case ".webp":
+		return mime == "image/webp" || (len(head) >= 12 && bytes.Equal(head[0:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP")))
+	case ".heic":
+		return len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp"))
+	case ".mp4", ".mov", ".m4v", ".3gp":
+		return len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp"))
+	case ".webm":
+		return bytes.HasPrefix(head, []byte{0x1a, 0x45, 0xdf, 0xa3})
+	default:
+		return false
+	}
 }
 
 func (h *SupportTicketHandler) UploadAttachment(c *gin.Context) {
@@ -96,6 +138,19 @@ func (h *SupportTicketHandler) UploadAttachment(c *gin.Context) {
 		return
 	}
 
+	fReader, openErr := file.Open()
+	if openErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "تعذر قراءة الملف المرفق"})
+		return
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(fReader, head)
+	_ = fReader.Close()
+	if !isValidTicketAttachmentMagic(ext, head[:n]) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة الصورة أو الفيديو المسموح بها"})
+		return
+	}
+
 	targetDir := filepath.Join("uploads", "tickets")
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تهيئة مجلد المرفقات"})
@@ -120,6 +175,22 @@ func (h *SupportTicketHandler) Update(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
+		return
+	}
+
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
+	existing, err := h.ticketService.GetByID(c.Request.Context(), id)
+	if err != nil || existing == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "التذكرة غير موجودة"})
+		return
+	}
+	if !scope.IsGlobal && !scope.AllowsBranch(existing.BranchID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: التذكرة تابعة لفرع آخر"})
 		return
 	}
 
@@ -150,6 +221,22 @@ func (h *SupportTicketHandler) Delete(c *gin.Context) {
 		return
 	}
 
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
+	existing, err := h.ticketService.GetByID(c.Request.Context(), id)
+	if err != nil || existing == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "التذكرة غير موجودة"})
+		return
+	}
+	if !scope.IsGlobal && !scope.AllowsBranch(existing.BranchID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: التذكرة تابعة لفرع آخر"})
+		return
+	}
+
 	if err := h.ticketService.Delete(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -159,6 +246,12 @@ func (h *SupportTicketHandler) Delete(c *gin.Context) {
 }
 
 func (h *SupportTicketHandler) GetAll(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
 	var filter SupportTicketFilter
 	if err := c.ShouldBindQuery(&filter); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "فلاتر غير صالحة"})
@@ -178,11 +271,10 @@ func (h *SupportTicketHandler) GetAll(c *gin.Context) {
 	var branchID *uuid.UUID
 	if empUUID, isFieldEmp := isFieldEmployeeCaller(c); isFieldEmp {
 		filter.EmployeeID = &empUUID
-		branchID = nil
-	} else if bID, exists := c.Get("branch_id"); exists && bID != nil {
-		if val, ok := bID.(uuid.UUID); ok {
-			branchID = &val
-		}
+		branchID = scope.BranchID
+	} else if !scope.IsGlobal {
+		branchID = scope.BranchID
+		filter.BranchID = scope.BranchID
 	}
 
 	list, total, err := h.ticketService.GetAll(c.Request.Context(), filter, branchID)

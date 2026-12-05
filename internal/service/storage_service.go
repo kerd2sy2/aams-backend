@@ -79,7 +79,7 @@ func (s *storageService) SaveImage(fileHeader *multipart.FileHeader, category st
 	if err != nil {
 		return "", fmt.Errorf("failed to open file: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// Validate content type via magic bytes
 	buf := make([]byte, 512)
@@ -92,7 +92,9 @@ func (s *storageService) SaveImage(fileHeader *multipart.FileHeader, category st
 	}
 
 	// Reset file reader for saving
-	file.Seek(0, io.SeekStart)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("failed to reset file reader: %w", err)
+	}
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
 	if ext == "" {
@@ -113,7 +115,7 @@ func (s *storageService) SaveImage(fileHeader *multipart.FileHeader, category st
 	if err != nil {
 		return "", fmt.Errorf("failed to create destination file: %w", err)
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 
 	if _, err := io.Copy(out, file); err != nil {
 		return "", fmt.Errorf("failed to copy file contents: %w", err)

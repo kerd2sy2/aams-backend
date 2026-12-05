@@ -12,6 +12,10 @@ import (
 )
 
 func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilter, month string, branch string) ([]IdentifierPerformanceDTO, error) {
+	return s.listIdentifiersWithOrders(ctx, search, statusFilter, month, branch, nil)
+}
+
+func (s *targetService) listIdentifiersWithOrders(ctx context.Context, search, statusFilter, month string, branch string, preloadedOrders []DailyOrder) ([]IdentifierPerformanceDTO, error) {
 	targetDay := ""
 	if len(month) >= 10 {
 		targetDay = month[:10]
@@ -34,9 +38,12 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 		return nil, fmt.Errorf("فشل في جلب المعرفين: %w", err)
 	}
 
-	allMonthOrders, err := s.targetRepo.GetOrdersForMonth(ctx, month)
-	if err != nil {
-		return nil, err
+	allMonthOrders := preloadedOrders
+	if allMonthOrders == nil {
+		allMonthOrders, err = s.targetRepo.GetOrdersForMonth(ctx, month)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	activeAssignments, _ := s.targetRepo.GetActiveAssignments(ctx)
@@ -142,10 +149,6 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 		if mTarget <= 0 {
 			mTarget = 460
 		}
-		dTarget := ident.DailyTarget
-		if dTarget <= 0 {
-			dTarget = 18
-		}
 
 		achievedPercent := 0.0
 		if mTarget > 0 {
@@ -183,7 +186,7 @@ func (s *targetService) ListIdentifiers(ctx context.Context, search, statusFilte
 
 		expectedToDate := (float64(mTarget) / float64(daysInMonth)) * float64(elapsedDays)
 
-		status := "ON_TRACK"
+		var status string
 		if monthOrders >= mTarget {
 			status = "TARGET_ACHIEVED"
 		} else if projected >= mTarget || (float64(monthOrders) >= expectedToDate && dailyRequired <= 18.0) {

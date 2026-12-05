@@ -8,10 +8,9 @@ import (
 )
 
 type Module struct {
-	Handler  *CustodyHandler
-	Service  CustodyService
-	Repo     CustodyRepository
-	Contract ICustodyContract
+	Handler *CustodyHandler
+	Service CustodyService
+	Repo    CustodyRepository
 }
 
 func NewModule(db *gorm.DB, storage ...StorageProvider) *Module {
@@ -23,10 +22,9 @@ func NewModule(db *gorm.DB, storage ...StorageProvider) *Module {
 	svc := NewCustodyServiceWithStorage(repo, st)
 	h := NewCustodyHandler(svc)
 	return &Module{
-		Handler:  h,
-		Service:  svc,
-		Repo:     repo,
-		Contract: svc,
+		Handler: h,
+		Service: svc,
+		Repo:    repo,
 	}
 }
 

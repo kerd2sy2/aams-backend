@@ -29,6 +29,8 @@ func (r *gormSystemRepository) FindAuditLogs(ctx context.Context, branchID *uuid
 
 	if limit <= 0 {
 		limit = 50
+	} else if limit > 200 {
+		limit = 200
 	}
 	if page <= 0 {
 		page = 1
@@ -47,17 +49,41 @@ func (r *gormSystemRepository) GetLatestAuditLogs(ctx context.Context, limit int
 	}
 	if limit <= 0 {
 		limit = 10
+	} else if limit > 100 {
+		limit = 100
 	}
 	err := query.Order("created_at DESC").Limit(limit).Find(&logs).Error
 	return logs, err
 }
 
-func (r *gormSystemRepository) DeleteAuditLog(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Delete(&AuditLog{}, "id = ?", id).Error
+func (r *gormSystemRepository) DeleteAuditLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID) error {
+	q := r.db.WithContext(ctx).Where("id = ?", id)
+	if branchID != nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
+	res := q.Delete(&AuditLog{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("السجل غير موجود أو غير مصرح بحذفه")
+	}
+	return nil
 }
 
-func (r *gormSystemRepository) BulkDeleteAuditLogs(ctx context.Context, ids []uuid.UUID) error {
-	return r.db.WithContext(ctx).Delete(&AuditLog{}, "id IN ?", ids).Error
+func (r *gormSystemRepository) BulkDeleteAuditLogs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) error {
+	q := r.db.WithContext(ctx).Where("id IN ?", ids)
+	if branchID != nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
+	res := q.Delete(&AuditLog{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("لم يتم العثور على سجلات مصرح بحذفها")
+	}
+	return nil
 }
 
 func (r *gormSystemRepository) ClearAuditLogs(ctx context.Context, branchID *uuid.UUID) error {

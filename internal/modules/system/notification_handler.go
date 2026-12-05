@@ -54,7 +54,11 @@ func (h *NotificationHandler) GetMyNotifications(c *gin.Context) {
 		}
 	}
 
-	branchID := getBranchID(c)
+	_, branchID, err := resolveSystemBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
 	notifs, err := h.svc.GetMyNotifications(c.Request.Context(), actorID, branchID, status, portal)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب الإشعارات"})
@@ -102,9 +106,19 @@ func (h *NotificationHandler) MarkAsRead(c *gin.Context) {
 		return
 	}
 
-	actorID, _ := resolveActorID(c)
+	actorID, exists := resolveActorID(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+		return
+	}
 
-	if err := h.svc.MarkAsRead(c.Request.Context(), id, actorID); err != nil {
+	_, branchID, scopeErr := resolveSystemBranchScope(c)
+	if scopeErr != nil {
+		// Allow personal notifications if employee/admin has actorID even without branch scope
+		branchID = nil
+	}
+
+	if err := h.svc.MarkAsRead(c.Request.Context(), id, actorID, branchID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل تحديث الإشعار"})
 		return
 	}
@@ -112,23 +126,45 @@ func (h *NotificationHandler) MarkAsRead(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "تم تحديث الإشعار كمقروء"})
 }
 
-func resolveActorEmployeeID(c *gin.Context) (uuid.UUID, bool) {
+func resolveActorEmployeeID(c *gin.Context) (uuid.UUID, bool, bool) {
+	var authEmpID uuid.UUID
+	var hasEmp bool
 	if empIDVal, exists := c.Get("employee_id"); exists {
 		if id, ok := empIDVal.(uuid.UUID); ok && id != uuid.Nil {
-			return id, true
+			authEmpID = id
+			hasEmp = true
 		}
 	}
-	if qID := c.Query("employee_id"); qID != "" {
-		if id, err := uuid.Parse(qID); err == nil && id != uuid.Nil {
-			return id, true
-		}
-	}
+
+	var authAdminID uuid.UUID
+	var hasAdmin bool
 	if aIDVal, exists := c.Get("admin_id"); exists {
 		if id, ok := aIDVal.(uuid.UUID); ok && id != uuid.Nil {
-			return id, true
+			authAdminID = id
+			hasAdmin = true
 		}
 	}
-	return uuid.Nil, false
+
+	if qID := c.Query("employee_id"); qID != "" {
+		parsedQ, err := uuid.Parse(qID)
+		if err != nil || parsedQ == uuid.Nil {
+			return uuid.Nil, false, true
+		}
+		if hasEmp && parsedQ != authEmpID {
+			return uuid.Nil, false, true
+		}
+		if !hasEmp && (!hasAdmin || parsedQ != authAdminID) {
+			return uuid.Nil, false, true
+		}
+	}
+
+	if hasEmp {
+		return authEmpID, true, false
+	}
+	if hasAdmin {
+		return authAdminID, true, false
+	}
+	return uuid.Nil, false, false
 }
 
 // Legacy mobile broadcast compatibility stubs (broadcast feature retired; keep 200 OK empty responses).
@@ -153,7 +189,11 @@ func (h *NotificationHandler) SubmitVote(c *gin.Context) {
 }
 
 func (h *NotificationHandler) SaveEmployeePushToken(c *gin.Context) {
-	empID, exists := resolveActorEmployeeID(c)
+	empID, exists, forbidden := resolveActorEmployeeID(c)
+	if forbidden {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بتعديل رمز الإشعارات لمستخدم آخر"})
+		return
+	}
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
 		return

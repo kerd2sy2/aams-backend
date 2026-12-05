@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm/clause"
 
 	legacyService "delivery-backend/internal/service"
 )
@@ -58,7 +59,7 @@ func (a *gormEmployeeAdapter) SendShiftApprovalNotification(ctx context.Context,
 
 	interval := oilChangeInterval(vType)
 
-	var remainingKM float64 = interval
+	remainingKM := interval
 	hasOilCalculation := false
 
 	if bikeNumber != "" {
@@ -70,7 +71,7 @@ func (a *gormEmployeeAdapter) SendShiftApprovalNotification(ctx context.Context,
 		}
 		err := a.db.WithContext(ctx).Table("vehicles").
 			Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number ILIKE ? OR plate_number ILIKE ?)", bikeNumber, bikeNumber+"%", "%"+bikeNumber+"%").
-			Order("CASE WHEN TRIM(plate_number) = '" + bikeNumber + "' THEN 0 ELSE 1 END").
+			Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN TRIM(plate_number) = ? THEN 0 ELSE 1 END", Vars: []interface{}{bikeNumber}}}).
 			First(&vehicle).Error
 		if err == nil {
 			if strings.TrimSpace(vehicle.VehicleType) != "" {
@@ -111,45 +112,45 @@ func (a *gormEmployeeAdapter) SendShiftApprovalNotification(ctx context.Context,
 	var title, body, oilInfo string
 
 	if remainingInt <= 0 {
-		switch {
-		case lang == "en":
+		switch lang {
+		case "en":
 			oilInfo = "⚠️ Warning: Oil change is due now! Change oil immediately."
-		case lang == "bn" || lang == "bengali" || lang == "bd":
+		case "bn", "bengali", "bd":
 			oilInfo = "⚠️ সতর্কতা: এখনই ইঞ্জিন অয়েল পরিবর্তনের সময় হয়েছে! দ্রুত অয়েল পরিবর্তন করুন।"
-		case lang == "ur" || lang == "urdu" || lang == "pk":
+		case "ur", "urdu", "pk":
 			oilInfo = "⚠️ توجہ: آئل تبدیل کرنے کا وقت ہو گیا ہے! فوری انجن آئل تبدیل کروائیں۔"
 		default:
 			oilInfo = "⚠️ تنبيه: حان موعد غيار الزيت الآن! يرجى التوجه لتغيير الزيت فوراً."
 		}
 	} else {
-		switch {
-		case lang == "en":
+		switch lang {
+		case "en":
 			oilInfo = fmt.Sprintf("Remaining for oil change: %d km", remainingInt)
-		case lang == "bn" || lang == "bengali" || lang == "bd":
+		case "bn", "bengali", "bd":
 			oilInfo = fmt.Sprintf("তেল পরিবর্তনের বাকি: %d কিমি", remainingInt)
-		case lang == "ur" || lang == "urdu" || lang == "pk":
+		case "ur", "urdu", "pk":
 			oilInfo = fmt.Sprintf("آئل تبدیلی میں باقی: %d کلومیٹر", remainingInt)
 		default:
 			oilInfo = fmt.Sprintf("باقي على غيار الزيت: %d كم", remainingInt)
 		}
 	}
 
-	switch {
-	case lang == "en":
+	switch lang {
+	case "en":
 		title = "Approved"
 		fuelEn := fmt.Sprintf("%.2f SAR", fuelCost)
 		if fuelCost == float64(int(fuelCost)) {
 			fuelEn = fmt.Sprintf("%d SAR", int(fuelCost))
 		}
 		body = fmt.Sprintf("Supervisor %s approved your orders\n%d Orders | Fuel: %s\n%s", supervisorLabelEn, ordersCount, fuelEn, oilInfo)
-	case lang == "bn" || lang == "bengali" || lang == "bd":
+	case "bn", "bengali", "bd":
 		title = "অনুমোদিত"
 		fuelBn := fmt.Sprintf("%.2f SAR", fuelCost)
 		if fuelCost == float64(int(fuelCost)) {
 			fuelBn = fmt.Sprintf("%d SAR", int(fuelCost))
 		}
 		body = fmt.Sprintf("সুপারভাইজার %s আপনার অর্ডার অনুমোদন করেছেন\n%d টি অর্ডার | জ্বালানী: %s\n%s", supervisorLabelBn, ordersCount, fuelBn, oilInfo)
-	case lang == "ur" || lang == "urdu" || lang == "pk":
+	case "ur", "urdu", "pk":
 		title = "تصدیق ہو گئی"
 		fuelUr := fmt.Sprintf("%.2f ريال", fuelCost)
 		if fuelCost == float64(int(fuelCost)) {

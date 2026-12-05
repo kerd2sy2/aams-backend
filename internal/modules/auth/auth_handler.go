@@ -2,7 +2,7 @@ package auth
 
 import (
 	"encoding/json"
-	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -23,7 +23,7 @@ func NewAuthHandler(svc AuthService) *AuthHandler {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("بيانات تسجيل الدخول غير صالحة: %v", err)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات تسجيل الدخول غير صالحة"})
 		return
 	}
 
@@ -51,22 +51,6 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	}
 
 	resp, err := h.svc.RefreshToken(c.Request.Context(), req.RefreshToken)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, resp)
-}
-
-func (h *AuthHandler) GoogleLogin(c *gin.Context) {
-	var req GoogleLoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الدخول بحساب Google غير صالحة"})
-		return
-	}
-
-	resp, err := h.svc.GoogleLogin(c.Request.Context(), req)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
@@ -313,7 +297,8 @@ func (h *AuthHandler) UpdateAvatar(c *gin.Context) {
 	adminID, _ := adminIDVal.(uuid.UUID)
 
 	if err := h.svc.UpdateAvatar(c.Request.Context(), adminID, cleanAvatar); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Auth] UpdateAvatar failed for admin=%s: %v", adminID, err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "فشل تحديث الصورة الشخصية"})
 		return
 	}
 
@@ -321,44 +306,6 @@ func (h *AuthHandler) UpdateAvatar(c *gin.Context) {
 		"message": "تم حفظ وتحديث الصورة الشخصية بنجاح",
 		"avatar":  cleanAvatar,
 	})
-}
-
-func (h *AuthHandler) LinkGoogle(c *gin.Context) {
-	adminIDVal, exists := c.Get("admin_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
-		return
-	}
-	adminID, _ := adminIDVal.(uuid.UUID)
-
-	var req GoogleLinkRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الحساب غير صالحة"})
-		return
-	}
-
-	if err := h.svc.LinkGoogle(c.Request.Context(), adminID, req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "تم ربط حساب Google بنجاح"})
-}
-
-func (h *AuthHandler) UnlinkGoogle(c *gin.Context) {
-	adminIDVal, exists := c.Get("admin_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
-		return
-	}
-	adminID, _ := adminIDVal.(uuid.UUID)
-
-	if err := h.svc.UnlinkGoogle(c.Request.Context(), adminID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "تم إلغاء ربط حساب Google بنجاح"})
 }
 
 // OTPHandler

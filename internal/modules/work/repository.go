@@ -15,13 +15,13 @@ type WorkRepository interface {
 	Create(ctx context.Context, session *WorkSession) error
 	Update(ctx context.Context, session *WorkSession) error
 	FindByID(ctx context.Context, id uuid.UUID) (*WorkSession, error)
+	FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*WorkSession, error)
 	FindActiveSessionByEmployeeID(ctx context.Context, empID uuid.UUID) (*WorkSession, error)
 	FindActiveSessionByEmployeeIDForUpdate(ctx context.Context, empID uuid.UUID) (*WorkSession, error)
 	FindLastCompletedSession(ctx context.Context, empID uuid.UUID) (*WorkSession, error)
-	FindCompletedSessionByEmployeeAndDate(ctx context.Context, empID uuid.UUID, dateStr string) (*WorkSession, error)
 	FindCompletedSessionsByEmployeeAndDate(ctx context.Context, empID uuid.UUID, dateStr string) ([]WorkSession, error)
 	SoftDeleteByIDs(ctx context.Context, ids []uuid.UUID) error
-	FindLastSessionByMotorcycle(ctx context.Context, motorcycleNumber string) (*WorkSession, error)
+	SoftDeleteByIDsWithCount(ctx context.Context, ids []uuid.UUID) (int64, error)
 	CountTodaySessions(ctx context.Context, empID uuid.UUID) (int64, error)
 	GetActiveSessions(ctx context.Context, branchID *uuid.UUID) ([]WorkSession, error)
 	ExecInTx(ctx context.Context, fn func(txRepo WorkRepository) error) error
@@ -55,6 +55,15 @@ func (r *gormWorkRepository) Update(ctx context.Context, session *WorkSession) e
 func (r *gormWorkRepository) FindByID(ctx context.Context, id uuid.UUID) (*WorkSession, error) {
 	var session WorkSession
 	err := r.db.WithContext(ctx).Where("id = ?", id).First(&session).Error
+	if err != nil {
+		return nil, err
+	}
+	return &session, nil
+}
+
+func (r *gormWorkRepository) FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*WorkSession, error) {
+	var session WorkSession
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&session).Error
 	if err != nil {
 		return nil, err
 	}
@@ -98,17 +107,6 @@ func riyadhDayBounds(dateStr string) (time.Time, time.Time, error) {
 	return startOfDay, startOfDay.Add(24 * time.Hour), nil
 }
 
-func (r *gormWorkRepository) FindCompletedSessionByEmployeeAndDate(ctx context.Context, empID uuid.UUID, dateStr string) (*WorkSession, error) {
-	sessions, err := r.FindCompletedSessionsByEmployeeAndDate(ctx, empID, dateStr)
-	if err != nil {
-		return nil, err
-	}
-	if len(sessions) == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return &sessions[0], nil
-}
-
 func (r *gormWorkRepository) FindCompletedSessionsByEmployeeAndDate(ctx context.Context, empID uuid.UUID, dateStr string) ([]WorkSession, error) {
 	var sessions []WorkSession
 	q := r.db.WithContext(ctx).Where("employee_id = ? AND status = ?", empID, "COMPLETED")
@@ -122,19 +120,16 @@ func (r *gormWorkRepository) FindCompletedSessionsByEmployeeAndDate(ctx context.
 }
 
 func (r *gormWorkRepository) SoftDeleteByIDs(ctx context.Context, ids []uuid.UUID) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	return r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&WorkSession{}).Error
+	_, err := r.SoftDeleteByIDsWithCount(ctx, ids)
+	return err
 }
 
-func (r *gormWorkRepository) FindLastSessionByMotorcycle(ctx context.Context, motorcycleNumber string) (*WorkSession, error) {
-	var session WorkSession
-	err := r.db.WithContext(ctx).Where("motorcycle_number = ? AND status = ? AND is_reviewed = ?", motorcycleNumber, "COMPLETED", true).Order("end_time DESC").First(&session).Error
-	if err != nil {
-		return nil, err
+func (r *gormWorkRepository) SoftDeleteByIDsWithCount(ctx context.Context, ids []uuid.UUID) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
 	}
-	return &session, nil
+	res := r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&WorkSession{})
+	return res.RowsAffected, res.Error
 }
 
 func (r *gormWorkRepository) CountTodaySessions(ctx context.Context, empID uuid.UUID) (int64, error) {

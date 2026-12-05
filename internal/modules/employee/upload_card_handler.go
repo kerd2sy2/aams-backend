@@ -1,11 +1,14 @@
 package employee
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -194,31 +197,72 @@ func (h *EmployeeHandler) UploadFile(c *gin.Context) {
 		return
 	}
 
-	// Inspect magic bytes
+	// Inspect magic bytes & up to 64KB prefix for polyglot/padded HTML/JS/SVG payloads
 	src, err := file.Open()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "تعذر قراءة الملف"})
 		return
 	}
-	buf := make([]byte, 512)
-	n, readErr := src.Read(buf)
+	buf := make([]byte, 64*1024)
+	n, readErr := io.ReadFull(src, buf)
 	_ = src.Close()
-	if readErr != nil && n == 0 {
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF && n == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "الملف فارغ أو تالف"})
 		return
 	}
+	if n == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "الملف فارغ أو تالف"})
+		return
+	}
+	head := buf[:n]
+	sniffLen := n
+	if sniffLen > 512 {
+		sniffLen = 512
+	}
 
-	detectedMime := http.DetectContentType(buf[:n])
+	detectedMime := http.DetectContentType(head[:sniffLen])
 	lowerMime := strings.ToLower(detectedMime)
 	if strings.Contains(lowerMime, "html") || strings.Contains(lowerMime, "javascript") || strings.Contains(lowerMime, "svg") || strings.Contains(lowerMime, "executable") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "نوع الملف يحتوي على محتوى غير آمن أو غير مصرح به"})
 		return
 	}
-
-	// For PDF, ensure valid PDF magic header (%PDF)
-	if ext == ".pdf" && (n < 4 || string(buf[:4]) != "%PDF") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة PDF حقيقية"})
+	lowerPrefix := strings.ToLower(string(head))
+	if strings.Contains(lowerPrefix, "<script") || strings.Contains(lowerPrefix, "<html") || strings.Contains(lowerPrefix, "<!doctype html") || strings.Contains(lowerPrefix, "<svg") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "نوع الملف يحتوي على محتوى غير آمن أو غير مصرح به"})
 		return
+	}
+
+	// Enforce per-extension magic headers
+	switch ext {
+	case ".pdf":
+		if n < 4 || string(head[:4]) != "%PDF" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة PDF حقيقية"})
+			return
+		}
+	case ".docx", ".xlsx":
+		if n < 4 || !bytes.HasPrefix(head, []byte{'P', 'K', 0x03, 0x04}) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة Office صالحة"})
+			return
+		}
+	case ".doc", ".xls":
+		if n < 8 || !bytes.HasPrefix(head, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة Office صالحة"})
+			return
+		}
+	case ".jpg", ".jpeg", ".png", ".webp":
+		isImg := detectedMime == "image/jpeg" || detectedMime == "image/png" || detectedMime == "image/webp"
+		if !isImg && ext == ".webp" && n >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" {
+			isImg = true
+		}
+		if !isImg {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف لا يطابق صيغة صورة صالحة"})
+			return
+		}
+	case ".txt", ".csv":
+		if !utf8.Valid(head) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "محتوى الملف النصي غير صالح"})
+			return
+		}
 	}
 
 	if err := os.MkdirAll("uploads", 0755); err != nil {

@@ -9,7 +9,6 @@ import (
 )
 
 type TargetService interface {
-	ITargetContract
 	GetDashboardSummary(ctx context.Context, month string, branch string) (*TargetDashboardSummaryDTO, error)
 	ListIdentifiers(ctx context.Context, search, status, month string, branch string) ([]IdentifierPerformanceDTO, error)
 	GetIdentifierDetails(ctx context.Context, id uuid.UUID, month string) (*IdentifierDetailsDTO, error)
@@ -31,6 +30,11 @@ type TargetService interface {
 	ListImportBatches(ctx context.Context, limit int) ([]ImportBatch, error)
 	DeleteImportBatch(ctx context.Context, id uuid.UUID) error
 	DeleteSheetByDate(ctx context.Context, orderDate string) error
+
+	GetBranchNameByID(ctx context.Context, branchID uuid.UUID) (string, error)
+	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error)
+	LookupIdentifier(ctx context.Context, idOrCode string) (*Identifier, error)
+	FindAlertByID(ctx context.Context, id uuid.UUID) (*TargetAlert, error)
 }
 
 type targetService struct {
@@ -39,6 +43,22 @@ type targetService struct {
 
 func NewTargetService(targetRepo TargetRepository) TargetService {
 	return &targetService{targetRepo: targetRepo}
+}
+
+func (s *targetService) GetBranchNameByID(ctx context.Context, branchID uuid.UUID) (string, error) {
+	return s.targetRepo.GetBranchNameByID(ctx, branchID)
+}
+
+func (s *targetService) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error) {
+	return s.targetRepo.GetEmployeeBranchID(ctx, empID)
+}
+
+func (s *targetService) LookupIdentifier(ctx context.Context, idOrCode string) (*Identifier, error) {
+	return s.targetRepo.LookupIdentifierByIDOrCode(ctx, idOrCode)
+}
+
+func (s *targetService) FindAlertByID(ctx context.Context, id uuid.UUID) (*TargetAlert, error) {
+	return s.targetRepo.FindAlertByID(ctx, id)
 }
 
 var masterDriversOrder = []string{

@@ -76,6 +76,7 @@ type SupportTicketService interface {
 	Delete(ctx context.Context, id uuid.UUID) error
 	GetByID(ctx context.Context, id uuid.UUID) (*SupportTicket, error)
 	GetAll(ctx context.Context, filter SupportTicketFilter, adminBranchID *uuid.UUID) ([]SupportTicket, int64, error)
+	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error)
 }
 
 type supportTicketService struct {
@@ -125,13 +126,23 @@ func (s *supportTicketService) Create(ctx context.Context, req CreateSupportTick
 	}
 
 	branchID := req.BranchID
-	if branchID == nil && adminBranchID != nil {
+	if adminBranchID != nil {
 		branchID = adminBranchID
 	}
 
 	if branchID == nil && req.EmployeeID != nil && s.empContract != nil {
 		if emp, err := s.empContract.GetEmployeeSummary(ctx, *req.EmployeeID); err == nil && emp != nil && emp.BranchID != nil {
 			branchID = emp.BranchID
+		}
+	}
+
+	if req.ViolationID != nil {
+		var checkEmpID *uuid.UUID
+		if enforceCooldown {
+			checkEmpID = req.EmployeeID
+		}
+		if err := s.repo.VerifyViolationAccess(ctx, *req.ViolationID, checkEmpID, adminBranchID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -333,4 +344,8 @@ func (s *supportTicketService) GetAll(ctx context.Context, filter SupportTicketF
 		filter.BranchID = adminBranchID
 	}
 	return s.repo.FindAll(ctx, filter)
+}
+
+func (s *supportTicketService) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error) {
+	return s.repo.GetEmployeeBranchID(ctx, empID)
 }

@@ -15,24 +15,25 @@ func (s *hrLegalService) CreateLeaveRequest(ctx context.Context, req CreateLeave
 	if req.LeaveType != "" {
 		leaveType = req.LeaveType
 	}
-	daysCount := req.DaysCount
+	t1, err1 := time.Parse("2006-01-02", strings.TrimSpace(req.StartDate))
+	t2, err2 := time.Parse("2006-01-02", strings.TrimSpace(req.EndDate))
+	if err1 != nil || err2 != nil {
+		return nil, errors.New("صيغة تاريخ البداية أو النهاية غير صالحة (المطلوب YYYY-MM-DD)")
+	}
+	if t2.Before(t1) {
+		return nil, errors.New("تاريخ نهاية الإجازة لا يمكن أن يكون قبل تاريخ البداية")
+	}
+	daysCount := int(math.Round(t2.Sub(t1).Hours()/24)) + 1
 	if daysCount <= 0 {
-		t1, err1 := time.Parse("2006-01-02", req.StartDate)
-		t2, err2 := time.Parse("2006-01-02", req.EndDate)
-		if err1 == nil && err2 == nil && !t2.Before(t1) {
-			daysCount = int(math.Ceil(t2.Sub(t1).Hours()/24)) + 1
-		}
-		if daysCount <= 0 {
-			daysCount = 1
-		}
+		daysCount = 1
 	}
 
 	leave := &LeaveRequest{
 		ID:         uuid.New(),
 		EmployeeID: req.EmployeeID,
 		LeaveType:  leaveType,
-		StartDate:  req.StartDate,
-		EndDate:    req.EndDate,
+		StartDate:  t1.Format("2006-01-02"),
+		EndDate:    t2.Format("2006-01-02"),
 		DaysCount:  daysCount,
 		Reason:     req.Reason,
 		Status:     "PENDING",
@@ -50,7 +51,11 @@ func (s *hrLegalService) UpdateLeaveRequestStatus(ctx context.Context, id uuid.U
 		return nil, errors.New("طلب الإجازة غير موجود")
 	}
 
-	leave.Status = strings.ToUpper(req.Status)
+	newStatus := strings.ToUpper(strings.TrimSpace(req.Status))
+	if newStatus != "PENDING" && newStatus != "APPROVED" && newStatus != "REJECTED" {
+		return nil, errors.New("حالة طلب الإجازة غير صالحة")
+	}
+	leave.Status = newStatus
 	if req.ApprovedByName != "" {
 		leave.ApprovedByName = req.ApprovedByName
 	}
@@ -73,6 +78,6 @@ func (s *hrLegalService) GetAllLeaveRequests(ctx context.Context, filter LeaveRe
 	return s.repo.FindLeaveRequests(ctx, filter)
 }
 
-func (s *hrLegalService) GetPendingLeaveCount(ctx context.Context) (int64, error) {
-	return s.repo.CountPendingLeaveRequests(ctx)
+func (s *hrLegalService) GetPendingLeaveCount(ctx context.Context, branchID *uuid.UUID) (int64, error) {
+	return s.repo.CountPendingLeaveRequests(ctx, branchID)
 }

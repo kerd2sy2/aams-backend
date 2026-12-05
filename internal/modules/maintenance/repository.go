@@ -10,8 +10,9 @@ import (
 type MaintenanceRepository interface {
 	CreateLog(ctx context.Context, log *MaintenanceLog) error
 	FindByEmployeeID(ctx context.Context, empID uuid.UUID, limit int) ([]MaintenanceLog, error)
-	FindAllLogs(ctx context.Context, page, limit int) ([]MaintenanceLog, int64, error)
+	FindAllLogs(ctx context.Context, page, limit int, branchID *uuid.UUID) ([]MaintenanceLog, int64, error)
 	FindLastOilChange(ctx context.Context, empID uuid.UUID) (*MaintenanceLog, error)
+	FindEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error)
 
 	CreateRequest(ctx context.Context, req *MaintenanceRequest) error
 	UpdateRequest(ctx context.Context, req *MaintenanceRequest) error
@@ -34,19 +35,26 @@ func (r *gormMaintenanceRepository) CreateLog(ctx context.Context, log *Maintena
 
 func (r *gormMaintenanceRepository) FindByEmployeeID(ctx context.Context, empID uuid.UUID, limit int) ([]MaintenanceLog, error) {
 	var logs []MaintenanceLog
-	q := r.db.WithContext(ctx).Where("employee_id = ?", empID).Order("created_at DESC")
-	if limit > 0 {
-		q = q.Limit(limit)
+	if limit <= 0 {
+		limit = 10
 	}
+	if limit > 200 {
+		limit = 200
+	}
+	q := r.db.WithContext(ctx).Where("employee_id = ?", empID).Order("created_at DESC").Limit(limit)
 	err := q.Find(&logs).Error
 	return logs, err
 }
 
-func (r *gormMaintenanceRepository) FindAllLogs(ctx context.Context, page, limit int) ([]MaintenanceLog, int64, error) {
+func (r *gormMaintenanceRepository) FindAllLogs(ctx context.Context, page, limit int, branchID *uuid.UUID) ([]MaintenanceLog, int64, error) {
 	var logs []MaintenanceLog
 	var total int64
 
 	db := r.db.WithContext(ctx).Model(&MaintenanceLog{})
+	if branchID != nil && *branchID != uuid.Nil {
+		db = db.Joins("JOIN employees ON employees.id = maintenance_logs.employee_id").
+			Where("employees.branch_id = ?", *branchID)
+	}
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -57,10 +65,23 @@ func (r *gormMaintenanceRepository) FindAllLogs(ctx context.Context, page, limit
 	if limit < 1 {
 		limit = 20
 	}
+	if limit > 200 {
+		limit = 200
+	}
 	offset := (page - 1) * limit
 
-	err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&logs).Error
+	err := db.Order("maintenance_logs.created_at DESC").Offset(offset).Limit(limit).Find(&logs).Error
 	return logs, total, err
+}
+
+func (r *gormMaintenanceRepository) FindEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error) {
+	var row struct {
+		BranchID *uuid.UUID `gorm:"column:branch_id"`
+	}
+	if err := r.db.WithContext(ctx).Table("employees").Select("branch_id").Where("id = ? AND deleted_at IS NULL", empID).First(&row).Error; err != nil {
+		return nil, err
+	}
+	return row.BranchID, nil
 }
 
 func (r *gormMaintenanceRepository) FindLastOilChange(ctx context.Context, empID uuid.UUID) (*MaintenanceLog, error) {
@@ -123,6 +144,9 @@ func (r *gormMaintenanceRepository) FindAllRequests(ctx context.Context, filter 
 
 	page := filter.GetEffectivePage()
 	limit := filter.GetEffectiveLimit()
+	if limit > 200 {
+		limit = 200
+	}
 	offset := (page - 1) * limit
 
 	err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&requests).Error

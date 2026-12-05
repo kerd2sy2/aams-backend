@@ -1,12 +1,12 @@
 package auth
 
 import (
-
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-
 )
 
 type RoleHandler struct {
@@ -18,15 +18,28 @@ func NewRoleHandler(svc RoleService) *RoleHandler {
 }
 
 func (h *RoleHandler) Create(c *gin.Context) {
+	actor, err := resolveAdminActor(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	var req CreateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الدور غير صالحة"})
 		return
 	}
 
-	role, err := h.svc.Create(c.Request.Context(), req)
+	role, err := h.svc.Create(c.Request.Context(), actor, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		log.Printf("[RoleHandler] Create failed: %v", err)
+		status := http.StatusBadRequest
+		msg := "فشل إنشاء الدور"
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrInsufficientPrivilege) || errors.Is(err, ErrProtectedSystemRole) {
+			status = http.StatusForbidden
+			msg = err.Error()
+		}
+		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 
@@ -34,6 +47,12 @@ func (h *RoleHandler) Create(c *gin.Context) {
 }
 
 func (h *RoleHandler) Update(c *gin.Context) {
+	actor, err := resolveAdminActor(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -47,9 +66,16 @@ func (h *RoleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	role, err := h.svc.Update(c.Request.Context(), id, req)
+	role, err := h.svc.Update(c.Request.Context(), actor, id, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		log.Printf("[RoleHandler] Update failed: %v", err)
+		status := http.StatusBadRequest
+		msg := "فشل تحديث الدور"
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrInsufficientPrivilege) || errors.Is(err, ErrProtectedSystemRole) {
+			status = http.StatusForbidden
+			msg = err.Error()
+		}
+		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 
@@ -57,6 +83,12 @@ func (h *RoleHandler) Update(c *gin.Context) {
 }
 
 func (h *RoleHandler) Delete(c *gin.Context) {
+	actor, err := resolveAdminActor(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -64,8 +96,15 @@ func (h *RoleHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.svc.Delete(c.Request.Context(), actor, id); err != nil {
+		log.Printf("[RoleHandler] Delete failed: %v", err)
+		status := http.StatusInternalServerError
+		msg := "فشل حذف الدور"
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrInsufficientPrivilege) || errors.Is(err, ErrProtectedSystemRole) {
+			status = http.StatusForbidden
+			msg = err.Error()
+		}
+		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 
@@ -92,7 +131,8 @@ func (h *RoleHandler) GetByID(c *gin.Context) {
 func (h *RoleHandler) GetAll(c *gin.Context) {
 	roles, err := h.svc.FindAll(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[RoleHandler] GetAll failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل جلب الأدوار"})
 		return
 	}
 

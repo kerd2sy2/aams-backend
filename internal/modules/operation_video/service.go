@@ -80,20 +80,32 @@ func (s *operationVideoService) UpdateVideo(ctx context.Context, id uuid.UUID, o
 	return s.repo.Update(ctx, id, updates)
 }
 
+func removeOperationVideoFiles(v *OperationVideo, uploadBaseDir string) {
+	if v == nil || uploadBaseDir == "" {
+		return
+	}
+	if matches, err := filepath.Glob(filepath.Join(uploadBaseDir, "operation_videos", v.ID.String()+".*")); err == nil {
+		for _, m := range matches {
+			_ = os.Remove(m)
+		}
+	}
+	if strings.Contains(v.VideoURL, "/uploads/") {
+		relPath := strings.TrimPrefix(v.VideoURL, "/uploads/")
+		relPath = strings.TrimPrefix(relPath, "uploads/")
+		fullPath := filepath.Join(uploadBaseDir, filepath.Clean(relPath))
+		if _, err := os.Stat(fullPath); err == nil {
+			_ = os.Remove(fullPath)
+		}
+	}
+}
+
 func (s *operationVideoService) DeleteVideo(ctx context.Context, id uuid.UUID, uploadBaseDir string) error {
 	video, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	if video.VideoURL != "" && uploadBaseDir != "" {
-		relPath := strings.TrimPrefix(video.VideoURL, "/uploads/")
-		relPath = strings.TrimPrefix(relPath, "uploads/")
-		fullPath := filepath.Join(uploadBaseDir, relPath)
-		if _, err := os.Stat(fullPath); err == nil {
-			_ = os.Remove(fullPath)
-		}
-	}
+	removeOperationVideoFiles(video, uploadBaseDir)
 
 	return s.repo.Delete(ctx, id)
 }
@@ -110,18 +122,13 @@ func (s *operationVideoService) PurgeExpiredVideos(ctx context.Context, uploadBa
 	}
 
 	purgedCount := 0
-	for _, v := range expiredList {
-		if v.VideoURL != "" && uploadBaseDir != "" {
-			relPath := strings.TrimPrefix(v.VideoURL, "/uploads/")
-			relPath = strings.TrimPrefix(relPath, "uploads/")
-			fullPath := filepath.Join(uploadBaseDir, relPath)
-			if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
-				log.Printf("[Auto-Purge] Warning: could not delete video file %s: %v", fullPath, err)
-			}
-		}
+	for i := range expiredList {
+		removeOperationVideoFiles(&expiredList[i], uploadBaseDir)
 
-		if err := s.repo.MarkDeleted(ctx, v.ID); err == nil {
+		if err := s.repo.MarkDeleted(ctx, expiredList[i].ID); err == nil {
 			purgedCount++
+		} else {
+			log.Printf("[Auto-Purge] Warning: could not mark video %s deleted: %v", expiredList[i].ID, err)
 		}
 	}
 

@@ -80,7 +80,19 @@ func (s *otpService) clearFailures(nationalID string) {
 }
 
 func (s *otpService) RequestOTP(ctx context.Context, req RequestOTPRequest) (*RequestOTPResponse, error) {
-	_ = s.otpRepo.InvalidatePrevious(ctx, req.NationalID)
+	natID := strings.TrimSpace(req.NationalID)
+	if natID == "" {
+		return nil, errors.New("رقم الهوية مطلوب")
+	}
+	if s.isLockedOut(natID) {
+		return nil, errors.New("تم تجاوز الحد الأقصى لمحاولات التحقق. يرجى المحاولة لاحقاً")
+	}
+	emp, empErr := s.otpRepo.FindEmployeeByNationalID(ctx, natID)
+	if empErr != nil || emp == nil {
+		return nil, errors.New("لا يوجد موظف نشط مسجل برقم الهوية هذا")
+	}
+
+	_ = s.otpRepo.InvalidatePrevious(ctx, natID)
 
 	// Generate 6-digit cryptographically random code (100000 - 999999)
 	n, err := rand.Int(rand.Reader, big.NewInt(900000))
@@ -91,7 +103,7 @@ func (s *otpService) RequestOTP(ctx context.Context, req RequestOTPRequest) (*Re
 
 	exp := time.Now().Add(5 * time.Minute)
 	otp := &OTPRequest{
-		NationalID: req.NationalID,
+		NationalID: natID,
 		OTPCode:    code,
 		DeviceInfo: req.DeviceInfo,
 		DeviceUUID: req.DeviceUUID,
@@ -107,7 +119,7 @@ func (s *otpService) RequestOTP(ctx context.Context, req RequestOTPRequest) (*Re
 	return &RequestOTPResponse{
 		Success:    true,
 		Message:    "تم إرسال رمز التحقق بنجاح",
-		NationalID: req.NationalID,
+		NationalID: natID,
 		ExpiresAt:  exp,
 	}, nil
 }
@@ -150,21 +162,7 @@ func (s *otpService) VerifyOTP(ctx context.Context, req VerifyOTPRequest) (*Logi
 	}
 
 	if empID == uuid.Nil {
-		if otp.EmployeeID != nil && *otp.EmployeeID != uuid.Nil {
-			empID = *otp.EmployeeID
-		} else {
-			empID = otp.ID
-		}
-		empName = otp.EmployeeName
-		empData = map[string]interface{}{
-			"id":          empID.String(),
-			"name":        otp.EmployeeName,
-			"national_id": otp.NationalID,
-			"job_role":    "DRIVER",
-			"is_employee": true,
-			"role":        "DRIVER",
-			"branch_name": otp.BranchName,
-		}
+		return nil, errors.New("حساب الموظف غير موجود أو غير نشط")
 	}
 
 	token, refreshToken, err := jwt.GenerateTokens(
@@ -192,14 +190,20 @@ func (s *otpService) VerifyOTP(ctx context.Context, req VerifyOTPRequest) (*Logi
 	}, nil
 }
 
-func (s *otpService) GetOTPList(ctx context.Context, query OTPListQuery) ([]OTPRequest, int64, error) {
-	return s.otpRepo.FindAll(ctx, query)
+func (s *otpService) GetOTPList(ctx context.Context, query OTPListQuery, branchID *uuid.UUID) ([]OTPRequest, int64, error) {
+	return s.otpRepo.FindAll(ctx, query, branchID)
 }
 
-func (s *otpService) CancelOTP(ctx context.Context, id uuid.UUID) error {
+func (s *otpService) CancelOTP(ctx context.Context, id uuid.UUID, actor *AdminActor) error {
+	if actor == nil {
+		return ErrUnauthorized
+	}
 	otp, err := s.otpRepo.FindByID(ctx, id)
 	if err != nil {
 		return errors.New("الطلب غير موجود")
+	}
+	if !actor.IsGlobal && !actor.AllowsBranch(otp.BranchID) {
+		return ErrCrossBranchForbidden
 	}
 	otp.Status = "rejected"
 	return s.otpRepo.Update(ctx, otp)

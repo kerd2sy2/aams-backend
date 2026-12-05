@@ -226,8 +226,9 @@ func checkAdminPermission(admin *domain.Admin, requiredPerm string) bool {
 		}
 	}
 
-	// Default fallback for legacy ADMIN role
-	if roleUpper == "ADMIN" || (admin.RoleObj != nil && strings.ToUpper(strings.TrimSpace(admin.RoleObj.Name)) == "ADMIN") {
+	// Default fallback for legacy ADMIN role only when no RoleObj permissions are defined
+	if (admin.RoleObj == nil || strings.TrimSpace(admin.RoleObj.Permissions) == "") &&
+		(roleUpper == "ADMIN" || (admin.RoleObj != nil && strings.ToUpper(strings.TrimSpace(admin.RoleObj.Name)) == "ADMIN")) {
 		return true
 	}
 
@@ -260,37 +261,6 @@ func RequirePermission(requiredPerm string) gin.HandlerFunc {
 		}
 
 		c.Next()
-	}
-}
-
-// RequireAnyPermission checks whether the authenticated admin has any of the specified permissions
-func RequireAnyPermission(requiredPerms ...string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		adminVal, exists := c.Get("admin")
-		if !exists || adminVal == nil {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: هذه العملية مخصصة للمشرفين والمديرين"})
-			c.Abort()
-			return
-		}
-
-		admin, ok := adminVal.(*domain.Admin)
-		if !ok || admin == nil {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: خطأ في بيانات المصادقة"})
-			c.Abort()
-			return
-		}
-
-		for _, perm := range requiredPerms {
-			if checkAdminPermission(admin, perm) {
-				c.Next()
-				return
-			}
-		}
-
-		c.JSON(http.StatusForbidden, gin.H{
-			"error": "غير مصرح: لا تملك أي من الصلاحيات المطلوبة (" + strings.Join(requiredPerms, ", ") + ")",
-		})
-		c.Abort()
 	}
 }
 

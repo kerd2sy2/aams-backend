@@ -3,10 +3,7 @@ package hr_legal
 import (
 	"context"
 
-	"time"
-
 	"github.com/google/uuid"
-
 )
 
 type HRLegalService interface {
@@ -19,7 +16,7 @@ type HRLegalService interface {
 	ApproveInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername, disbursementAt string) (*InvestigationResponse, error)
 	RejectInvestigation(ctx context.Context, id uuid.UUID, adminID uuid.UUID, adminName, adminUsername string) (*InvestigationResponse, error)
 	DisburseAdvance(ctx context.Context, id uuid.UUID, supervisorID uuid.UUID, supervisorName string) (*InvestigationResponse, error)
-	GetPendingInvestigationCount(ctx context.Context) (int64, error)
+	GetPendingInvestigationCount(ctx context.Context, branchID *uuid.UUID) (int64, error)
 	GetMyAdvances(ctx context.Context, empID uuid.UUID) (*MyAdvancesResponse, error)
 	RequestMyAdvance(ctx context.Context, empID uuid.UUID, req CreateMyAdvanceRequest) (*InvestigationResponse, error)
 	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) *uuid.UUID
@@ -30,7 +27,7 @@ type HRLegalService interface {
 	DeleteDocument(ctx context.Context, id uuid.UUID) error
 	GetDocumentByID(ctx context.Context, id uuid.UUID) (*EmployeeDocument, error)
 	GetAllDocuments(ctx context.Context, filter EmployeeDocumentFilter) ([]EmployeeDocument, int64, error)
-	GetExpiringDocuments(ctx context.Context, days int) ([]EmployeeDocument, error)
+	GetExpiringDocuments(ctx context.Context, days int, branchID *uuid.UUID) ([]EmployeeDocument, error)
 
 	// Bank Account
 	CreateBankAccount(ctx context.Context, req CreateEmployeeBankAccountRequest) (*EmployeeBankAccount, error)
@@ -45,7 +42,7 @@ type HRLegalService interface {
 	DeleteLeaveRequest(ctx context.Context, id uuid.UUID) error
 	GetLeaveRequestByID(ctx context.Context, id uuid.UUID) (*LeaveRequest, error)
 	GetAllLeaveRequests(ctx context.Context, filter LeaveRequestFilter) ([]LeaveRequest, int64, error)
-	GetPendingLeaveCount(ctx context.Context) (int64, error)
+	GetPendingLeaveCount(ctx context.Context, branchID *uuid.UUID) (int64, error)
 
 	// Traffic Violation
 	CreateViolation(ctx context.Context, req CreateTrafficViolationRequest) (*TrafficViolation, error)
@@ -60,10 +57,6 @@ type HRLegalService interface {
 	DeleteFuelLog(ctx context.Context, id uuid.UUID) error
 	GetFuelLogByID(ctx context.Context, id uuid.UUID) (*FuelLog, error)
 	GetAllFuelLogs(ctx context.Context, filter FuelLogFilter, adminBranchID *uuid.UUID) ([]FuelLog, int64, error)
-
-	// Contract implementations
-	CheckEmployeeOnLeave(ctx context.Context, empID uuid.UUID, date time.Time) (*LeaveCheckDTO, error)
-	GetPendingRequestsCount(ctx context.Context) (investigations int64, leaves int64, err error)
 }
 
 type hrLegalService struct {

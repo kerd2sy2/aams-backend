@@ -44,7 +44,7 @@ func NewService(pgDumpPath, host, port, user, password, dbname, backupDir string
 
 // Start begins the backup loop. Call it with `go svc.Start()`.
 func (s *Service) Start() {
-	if err := os.MkdirAll(s.backupDir, 0755); err != nil {
+	if err := os.MkdirAll(s.backupDir, 0700); err != nil {
 		log.Printf("[نسخ احتياطي] فشل إنشاء مجلد النسخ: %v", err)
 		return
 	}
@@ -92,6 +92,7 @@ func (s *Service) dump() {
 		log.Printf("[نسخ احتياطي] فشل pg_dump: %v: %s", err, strings.TrimSpace(string(out)))
 		return
 	}
+	_ = os.Chmod(backupPath, 0600)
 
 	log.Printf("[نسخ احتياطي] تم إنشاء نسخة: %s", backupName)
 	s.cleanOldBackups()

@@ -17,15 +17,9 @@ type VehicleService interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*VehicleResponse, error)
 	GetByPlateNumber(ctx context.Context, plateNumber string) (*Vehicle, error)
 	GetAll(ctx context.Context, filter VehicleFilter) ([]VehicleResponse, int64, error)
-	SearchByPlateDigits(ctx context.Context, digits string) ([]VehicleResponse, error)
+	SearchByPlateDigits(ctx context.Context, digits string, branchID *uuid.UUID) ([]VehicleResponse, error)
 	GetLatestKM(ctx context.Context, plateNumber string) (float64, error)
 	RecordOilChange(ctx context.Context, id uuid.UUID, adminName string) error
-
-	// Contract implementations
-	GetVehicleByPlate(ctx context.Context, plateNumber string) (*VehicleSummaryDTO, error)
-	GetVehicleByID(ctx context.Context, id uuid.UUID) (*VehicleSummaryDTO, error)
-	UpdateOdometer(ctx context.Context, id uuid.UUID, newKM float64) error
-	RecordOilChangeKM(ctx context.Context, id uuid.UUID, km float64) error
 }
 
 type vehicleService struct {
@@ -321,12 +315,12 @@ func (s *vehicleService) GetAll(ctx context.Context, filter VehicleFilter) ([]Ve
 	return responses, total, nil
 }
 
-func (s *vehicleService) SearchByPlateDigits(ctx context.Context, digits string) ([]VehicleResponse, error) {
-	vehicles, err := s.vehicleRepo.SearchByPlateDigits(ctx, digits, 30)
+func (s *vehicleService) SearchByPlateDigits(ctx context.Context, digits string, branchID *uuid.UUID) ([]VehicleResponse, error) {
+	vehicles, err := s.vehicleRepo.SearchByPlateDigits(ctx, digits, 30, branchID)
 	if err != nil {
 		return nil, err
 	}
-	byPlate, byKey := s.vehicleRepo.FindAssignedDriversMap(ctx)
+	byPlate, byKey := s.vehicleRepo.FindAssignedDriversMap(ctx, branchID)
 	activePlates := s.vehicleRepo.FindActiveSessionPlates(ctx)
 	responses := make([]VehicleResponse, len(vehicles))
 	for i, v := range vehicles {
@@ -366,55 +360,4 @@ func (s *vehicleService) RecordOilChange(ctx context.Context, id uuid.UUID, admi
 	}
 
 	return s.vehicleRepo.RecordOilChange(ctx, id, vehicle.CurrentKM)
-}
-
-// ---------------------------------------------------------
-// Contract Implementation for other modules
-// ---------------------------------------------------------
-
-func (s *vehicleService) GetVehicleByPlate(ctx context.Context, plateNumber string) (*VehicleSummaryDTO, error) {
-	v, err := s.vehicleRepo.FindByPlateNumber(ctx, plateNumber)
-	if err != nil {
-		return nil, err
-	}
-	return &VehicleSummaryDTO{
-		ID:               v.ID,
-		PlateNumber:      v.PlateNumber,
-		VehicleType:      v.VehicleType,
-		CurrentKM:        v.CurrentKM,
-		LastOilChangeKM:  v.LastOilChangeKM,
-		IsOdometerBroken: v.IsOdometerBroken,
-		Status:           v.Status,
-		BranchID:         v.BranchID,
-	}, nil
-}
-
-func (s *vehicleService) GetVehicleByID(ctx context.Context, id uuid.UUID) (*VehicleSummaryDTO, error) {
-	v, err := s.vehicleRepo.FindByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &VehicleSummaryDTO{
-		ID:               v.ID,
-		PlateNumber:      v.PlateNumber,
-		VehicleType:      v.VehicleType,
-		CurrentKM:        v.CurrentKM,
-		LastOilChangeKM:  v.LastOilChangeKM,
-		IsOdometerBroken: v.IsOdometerBroken,
-		Status:           v.Status,
-		BranchID:         v.BranchID,
-	}, nil
-}
-
-func (s *vehicleService) UpdateOdometer(ctx context.Context, id uuid.UUID, newKM float64) error {
-	v, err := s.vehicleRepo.FindByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	v.CurrentKM = newKM
-	return s.vehicleRepo.Update(ctx, v)
-}
-
-func (s *vehicleService) RecordOilChangeKM(ctx context.Context, id uuid.UUID, km float64) error {
-	return s.vehicleRepo.RecordOilChange(ctx, id, km)
 }

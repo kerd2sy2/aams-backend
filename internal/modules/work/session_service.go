@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -56,204 +57,242 @@ func reconcileAppOrdersJSON(session *WorkSession, newTotal int) {
 }
 
 func (s *workService) UpdateWorkSession(ctx context.Context, sessionID uuid.UUID, req UpdateWorkSessionRequest, adminName string) (*WorkSession, error) {
-	session, err := s.repo.FindByID(ctx, sessionID)
-	if err != nil {
-		return nil, errors.New("جلسة العمل غير موجودة")
+	if math.IsNaN(req.StartKM) || math.IsInf(req.StartKM, 0) || math.IsNaN(req.EndKM) || math.IsInf(req.EndKM, 0) || math.IsNaN(req.FuelCost) || math.IsInf(req.FuelCost, 0) {
+		return nil, errors.New("قيم رقمية غير صالحة")
 	}
 
-	session.IsEditedBySupervisor = true
-	session.EditedByName = adminName
-
-	if req.EmployeeID != "" {
-		if empUUID, parseErr := uuid.Parse(req.EmployeeID); parseErr == nil && empUUID != uuid.Nil {
-			session.EmployeeID = &empUUID
+	var updated *WorkSession
+	err := s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
+		session, err := txRepo.FindByIDForUpdate(ctx, sessionID)
+		if err != nil {
+			return errors.New("جلسة العمل غير موجودة")
 		}
-	}
 
-	if st := req.StartTime.Time(); st != nil && !st.IsZero() {
-		session.StartTime = *st
-	}
-	if et := req.EndTime.Time(); et != nil && !et.IsZero() {
-		session.EndTime = et
-		if session.Status == "ACTIVE" {
-			session.Status = "COMPLETED"
-		}
-	}
+		session.IsEditedBySupervisor = true
+		session.EditedByName = adminName
 
-	if session.EndTime != nil && !session.EndTime.IsZero() && session.EndTime.Before(session.StartTime) {
-		return nil, errors.New("وقت النهاية يجب أن يكون بعد وقت البداية")
-	}
-
-	if req.StartKM > 0 {
-		session.StartKM = req.StartKM
-	}
-	if req.EndKM > 0 {
-		session.EndKM = req.EndKM
-	}
-	if session.EndKM >= session.StartKM {
-		session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
-	}
-	if len(req.AppOrders) > 0 {
-		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
-			session.AppOrdersJSON = string(b)
-		}
-		if req.AppOrders[0].AppType != "" {
-			session.ApplicationType = req.AppOrders[0].AppType
-		}
-		sum := 0
-		for _, ao := range req.AppOrders {
-			if ao.OrdersCount > 0 {
-				sum += ao.OrdersCount
+		if req.EmployeeID != "" {
+			if empUUID, parseErr := uuid.Parse(req.EmployeeID); parseErr == nil && empUUID != uuid.Nil {
+				session.EmployeeID = &empUUID
 			}
 		}
-		session.OrdersCount = sum
-	} else if req.OrdersCount >= 0 {
-		session.OrdersCount = req.OrdersCount
-		reconcileAppOrdersJSON(session, req.OrdersCount)
-	}
-	if req.FuelCost >= 0 {
-		session.FuelCost = req.FuelCost
-	}
-	if req.ApplicationType != "" {
-		session.ApplicationType = req.ApplicationType
-	}
-	if plate := strings.TrimSpace(req.MotorcycleNumber); plate != "" {
-		session.MotorcycleNumber = plate
-	}
-	if vt := strings.TrimSpace(req.VehicleType); vt != "" {
-		session.VehicleType = vt
-	}
-	if req.Notes != "" {
-		session.Notes = req.Notes
-	}
 
-	if err := s.repo.Update(ctx, session); err != nil {
+		if st := req.StartTime.Time(); st != nil && !st.IsZero() {
+			session.StartTime = *st
+		}
+		if et := req.EndTime.Time(); et != nil && !et.IsZero() {
+			session.EndTime = et
+			if session.Status == "ACTIVE" {
+				session.Status = "COMPLETED"
+			}
+		}
+
+		if session.EndTime != nil && !session.EndTime.IsZero() && session.EndTime.Before(session.StartTime) {
+			return errors.New("وقت النهاية يجب أن يكون بعد وقت البداية")
+		}
+
+		if req.StartKM > 0 {
+			session.StartKM = req.StartKM
+		}
+		if req.EndKM > 0 {
+			session.EndKM = req.EndKM
+		}
+		if session.EndKM >= session.StartKM {
+			session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
+		}
+		if len(req.AppOrders) > 0 {
+			if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
+				session.AppOrdersJSON = string(b)
+			}
+			if req.AppOrders[0].AppType != "" {
+				session.ApplicationType = req.AppOrders[0].AppType
+			}
+			sum := 0
+			for _, ao := range req.AppOrders {
+				if ao.OrdersCount > 0 {
+					sum += ao.OrdersCount
+				}
+			}
+			session.OrdersCount = sum
+		} else if req.OrdersCount >= 0 {
+			session.OrdersCount = req.OrdersCount
+			reconcileAppOrdersJSON(session, req.OrdersCount)
+		}
+		if req.FuelCost >= 0 {
+			session.FuelCost = req.FuelCost
+		}
+		if req.ApplicationType != "" {
+			session.ApplicationType = req.ApplicationType
+		}
+		if plate := strings.TrimSpace(req.MotorcycleNumber); plate != "" {
+			session.MotorcycleNumber = plate
+		}
+		if vt := strings.TrimSpace(req.VehicleType); vt != "" {
+			session.VehicleType = vt
+		}
+		if req.Notes != "" {
+			session.Notes = req.Notes
+		}
+
+		if err := txRepo.Update(ctx, session); err != nil {
+			return err
+		}
+		updated = session
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return session, nil
+	return updated, nil
 }
 
 func (s *workService) ReviewSession(ctx context.Context, sessionID uuid.UUID, req ReviewWorkSessionRequest, reviewerID *uuid.UUID, reviewerName string) (*WorkSession, error) {
-	session, err := s.repo.FindByID(ctx, sessionID)
-	if err != nil {
-		return nil, errors.New("جلسة العمل غير موجودة")
+	if req.OrdersCount != nil && *req.OrdersCount < 0 {
+		return nil, errors.New("عدد الطلبات لا يمكن أن يكون سالباً")
+	}
+	if req.FuelCost != nil && (math.IsNaN(*req.FuelCost) || math.IsInf(*req.FuelCost, 0) || *req.FuelCost < 0) {
+		return nil, errors.New("تكلفة البنزين غير صالحة")
+	}
+	if req.StartKM != nil && (math.IsNaN(*req.StartKM) || math.IsInf(*req.StartKM, 0) || *req.StartKM < 0) {
+		return nil, errors.New("قراءة عداد البداية غير صالحة")
+	}
+	if req.EndKM != nil && (math.IsNaN(*req.EndKM) || math.IsInf(*req.EndKM, 0) || *req.EndKM < 0) {
+		return nil, errors.New("قراءة عداد النهاية غير صالحة")
 	}
 
-	wasReviewed := session.IsReviewed
-	session.IsReviewed = req.IsReviewed
-	session.ReviewNotes = req.ReviewNotes
-	session.ReviewedBy = reviewerID
+	var session *WorkSession
+	var wasReviewed bool
+	var bikeChanged bool
 
-	// If session is approved/reviewed by supervisor, ensure it is marked COMPLETED if it was ACTIVE
-	if req.IsReviewed && (session.Status == "ACTIVE" || session.EndTime == nil) {
-		session.Status = "COMPLETED"
-		if session.EndTime == nil {
-			now := time.Now()
-			session.EndTime = &now
+	err := s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
+		lockedSess, err := txRepo.FindByIDForUpdate(ctx, sessionID)
+		if err != nil {
+			return errors.New("جلسة العمل غير موجودة")
 		}
-	}
+		session = lockedSess
+		wasReviewed = session.IsReviewed
+		session.IsReviewed = req.IsReviewed
+		session.ReviewNotes = req.ReviewNotes
+		session.ReviewedBy = reviewerID
 
-	if len(req.AppOrders) > 0 {
-		if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
-			session.AppOrdersJSON = string(b)
+		// If session is approved/reviewed by supervisor, ensure it is marked COMPLETED if it was ACTIVE
+		if req.IsReviewed && (session.Status == "ACTIVE" || session.EndTime == nil) {
+			session.Status = "COMPLETED"
+			if session.EndTime == nil {
+				now := time.Now()
+				session.EndTime = &now
+			}
 		}
-		if req.AppOrders[0].AppType != "" {
-			session.ApplicationType = req.AppOrders[0].AppType
-		}
-		sum := 0
-		for _, ao := range req.AppOrders {
-			if ao.OrdersCount > 0 {
+
+		if len(req.AppOrders) > 0 {
+			if b, mErr := json.Marshal(req.AppOrders); mErr == nil {
+				session.AppOrdersJSON = string(b)
+			}
+			if req.AppOrders[0].AppType != "" {
+				session.ApplicationType = req.AppOrders[0].AppType
+			}
+			sum := 0
+			for _, ao := range req.AppOrders {
+				if ao.OrdersCount < 0 {
+					return errors.New("عدد الطلبات لا يمكن أن يكون سالباً")
+				}
 				sum += ao.OrdersCount
 			}
+			if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
+				session.OriginalOrdersCount = session.OrdersCount
+			}
+			if sum != session.OrdersCount {
+				session.IsEditedBySupervisor = true
+				if reviewerName != "" {
+					session.EditedByName = reviewerName
+				}
+			}
+			session.OrdersCount = sum
+		} else if req.OrdersCount != nil {
+			if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
+				session.OriginalOrdersCount = session.OrdersCount
+			}
+			if *req.OrdersCount != session.OrdersCount {
+				session.IsEditedBySupervisor = true
+				if reviewerName != "" {
+					session.EditedByName = reviewerName
+				}
+			}
+			session.OrdersCount = *req.OrdersCount
+			reconcileAppOrdersJSON(session, *req.OrdersCount)
 		}
-		if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
-			session.OriginalOrdersCount = session.OrdersCount
+		if req.EndKM != nil {
+			if session.OriginalEndKM == 0 && session.EndKM > 0 {
+				session.OriginalEndKM = session.EndKM
+			}
+			if *req.EndKM != session.EndKM {
+				session.IsEditedBySupervisor = true
+				if reviewerName != "" {
+					session.EditedByName = reviewerName
+				}
+			}
+			session.EndKM = *req.EndKM
 		}
-		if sum != session.OrdersCount {
+		if req.StartKM != nil {
+			session.StartKM = *req.StartKM
+		}
+		if req.FuelCost != nil {
+			session.FuelCost = *req.FuelCost
+		}
+		if req.StartTime != nil && req.StartTime.Time() != nil {
+			session.StartTime = *req.StartTime.Time()
 			session.IsEditedBySupervisor = true
-			if reviewerName != "" {
-				session.EditedByName = reviewerName
+		}
+		if req.EndTime != nil && req.EndTime.Time() != nil {
+			session.EndTime = req.EndTime.Time()
+			session.IsEditedBySupervisor = true
+		}
+		if req.ApplicationID != nil && *req.ApplicationID != "" {
+			session.ApplicationID = *req.ApplicationID
+			session.IsEditedBySupervisor = true
+			if session.EmployeeID != nil && s.empProvider != nil {
+				_ = s.empProvider.UpdateEmployeeOnStartWork(ctx, *session.EmployeeID, *req.ApplicationID, "", "")
 			}
 		}
-		session.OrdersCount = sum
-	} else if req.OrdersCount != nil {
-		if session.OriginalOrdersCount == 0 && session.OrdersCount > 0 {
-			session.OriginalOrdersCount = session.OrdersCount
-		}
-		if *req.OrdersCount != session.OrdersCount {
-			session.IsEditedBySupervisor = true
-			if reviewerName != "" {
-				session.EditedByName = reviewerName
+		if req.MotorcycleNumber != nil {
+			if plate := strings.TrimSpace(*req.MotorcycleNumber); plate != "" && plate != session.MotorcycleNumber {
+				session.MotorcycleNumber = plate
+				session.IsEditedBySupervisor = true
+				if reviewerName != "" {
+					session.EditedByName = reviewerName
+				}
+				bikeChanged = true
 			}
 		}
-		session.OrdersCount = *req.OrdersCount
-		reconcileAppOrdersJSON(session, *req.OrdersCount)
-	}
-	if req.EndKM != nil {
-		if session.OriginalEndKM == 0 && session.EndKM > 0 {
-			session.OriginalEndKM = session.EndKM
-		}
-		if *req.EndKM != session.EndKM {
-			session.IsEditedBySupervisor = true
-			if reviewerName != "" {
-				session.EditedByName = reviewerName
+		if req.VehicleType != nil {
+			if vt := strings.TrimSpace(*req.VehicleType); vt != "" {
+				session.VehicleType = vt
 			}
 		}
-		session.EndKM = *req.EndKM
-	}
-	if req.StartKM != nil {
-		session.StartKM = *req.StartKM
-	}
-	if req.FuelCost != nil {
-		session.FuelCost = *req.FuelCost
-	}
-	if req.StartTime != nil && req.StartTime.Time() != nil {
-		session.StartTime = *req.StartTime.Time()
-		session.IsEditedBySupervisor = true
-	}
-	if req.EndTime != nil && req.EndTime.Time() != nil {
-		session.EndTime = req.EndTime.Time()
-		session.IsEditedBySupervisor = true
-	}
-	if req.ApplicationID != nil && *req.ApplicationID != "" {
-		session.ApplicationID = *req.ApplicationID
-		session.IsEditedBySupervisor = true
-		if session.EmployeeID != nil {
-			_ = s.empProvider.UpdateEmployeeOnStartWork(ctx, *session.EmployeeID, *req.ApplicationID, "", "")
+		if req.ReviewVideoURL != nil && *req.ReviewVideoURL != "" {
+			session.ReviewVideoURL = *req.ReviewVideoURL
 		}
-	}
-	bikeChanged := false
-	if req.MotorcycleNumber != nil {
-		if plate := strings.TrimSpace(*req.MotorcycleNumber); plate != "" && plate != session.MotorcycleNumber {
-			session.MotorcycleNumber = plate
-			session.IsEditedBySupervisor = true
-			if reviewerName != "" {
-				session.EditedByName = reviewerName
-			}
-			bikeChanged = true
+		if session.EndKM >= session.StartKM {
+			session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
 		}
-	}
-	if req.VehicleType != nil {
-		if vt := strings.TrimSpace(*req.VehicleType); vt != "" {
-			session.VehicleType = vt
-		}
-	}
-	if req.ReviewVideoURL != nil && *req.ReviewVideoURL != "" {
-		session.ReviewVideoURL = *req.ReviewVideoURL
-	}
-	if session.EndKM >= session.StartKM {
-		session.Distance = session.PriorDistance + (session.EndKM - session.StartKM)
-	}
 
-	if err := s.repo.Update(ctx, session); err != nil {
+		if err := txRepo.Update(ctx, session); err != nil {
+			return err
+		}
+
+		if !wasReviewed && session.IsReviewed && session.EmployeeID != nil && s.empProvider != nil {
+			if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, session.Distance, session.OrdersCount); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	// If session wasn't previously reviewed and is now approved, credit distance and orders to employee, update vehicle KM, and notify
+	// Sync vehicle odometer and notify employee after commit
 	if !wasReviewed && session.IsReviewed && session.EmployeeID != nil {
-		if s.empProvider != nil {
-			_ = s.empProvider.UpdateEmployeeOnEndWork(ctx, *session.EmployeeID, session.Distance, session.OrdersCount)
-		}
 		if s.vehicleProvider != nil && session.MotorcycleNumber != "" {
 			_ = s.vehicleProvider.UpdateVehicleKM(ctx, session.MotorcycleNumber, session.EndKM)
 		}
@@ -290,17 +329,6 @@ func (s *workService) GetActiveSessions(ctx context.Context, branchID *uuid.UUID
 // IWorkContract implementation
 func (s *workService) GetActiveSession(ctx context.Context, empID uuid.UUID) (*WorkSessionDTO, error) {
 	sess, err := s.repo.FindActiveSessionByEmployeeID(ctx, empID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return toContractDTO(sess), nil
-}
-
-func (s *workService) GetLastCompletedSession(ctx context.Context, empID uuid.UUID) (*WorkSessionDTO, error) {
-	sess, err := s.repo.FindLastCompletedSession(ctx, empID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil

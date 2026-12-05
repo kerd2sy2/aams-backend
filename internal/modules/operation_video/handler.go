@@ -1,7 +1,9 @@
 package operation_video
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +18,19 @@ import (
 	"delivery-backend/internal/service"
 	"delivery-backend/pkg/middleware"
 )
+
+const maxOperationVideoBytes = 50 * 1024 * 1024
+
+func isValidOperationVideoMagic(ext string, head []byte) bool {
+	switch ext {
+	case ".mp4", ".mov", ".m4v", ".3gp":
+		return len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp"))
+	case ".webm":
+		return bytes.HasPrefix(head, []byte{0x1a, 0x45, 0xdf, 0xa3})
+	default:
+		return false
+	}
+}
 
 type OperationVideoHandler struct {
 	service       OperationVideoService
@@ -34,6 +49,12 @@ func NewOperationVideoHandler(service OperationVideoService, uploadBaseDir strin
 
 // Upload handles silent video upload and metadata recording
 func (h *OperationVideoHandler) Upload(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+
 	file, err := c.FormFile("video")
 	if err != nil {
 		file, err = c.FormFile("file")
@@ -42,12 +63,29 @@ func (h *OperationVideoHandler) Upload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ملف الفيديو مطلوب"})
 		return
 	}
+	if file.Size <= 0 || file.Size > maxOperationVideoBytes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "حجم ملف الفيديو غير صالح أو يتجاوز 50 ميجابايت"})
+		return
+	}
 
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	if ext == "" {
 		ext = ".mp4"
 	}
 	if ext != ".mp4" && ext != ".mov" && ext != ".m4v" && ext != ".webm" && ext != ".3gp" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ErrInvalidVideoFile.Error()})
+		return
+	}
+
+	fReader, openErr := file.Open()
+	if openErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "تعذر قراءة ملف الفيديو"})
+		return
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(fReader, head)
+	_ = fReader.Close()
+	if !isValidOperationVideoMagic(ext, head[:n]) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": ErrInvalidVideoFile.Error()})
 		return
 	}
@@ -68,7 +106,7 @@ func (h *OperationVideoHandler) Upload(c *gin.Context) {
 	}
 
 	silentPath := filepath.Join(targetDir, fmt.Sprintf("silent_%s", targetFilename))
-	cmd := exec.Command("ffmpeg", "-y", "-i", savePath, "-an", "-vcodec", "copy", silentPath)
+	cmd := exec.CommandContext(c.Request.Context(), "ffmpeg", "-y", "-i", savePath, "-an", "-vcodec", "copy", silentPath)
 	if err := cmd.Run(); err == nil {
 		_ = os.Remove(savePath)
 		_ = os.Rename(silentPath, savePath)
@@ -89,22 +127,33 @@ func (h *OperationVideoHandler) Upload(c *gin.Context) {
 	notes := strings.TrimSpace(c.PostForm("notes"))
 
 	var branchID *uuid.UUID
-	branchIDStr := strings.TrimSpace(c.PostForm("branch_id"))
-	if branchIDStr == "" {
-		if bVal, exists := c.Get("branch_id"); exists {
-			if bUUID, ok := bVal.(uuid.UUID); ok && bUUID != uuid.Nil {
-				branchID = &bUUID
+	if !scope.IsGlobal {
+		branchID = scope.BranchID
+	} else {
+		branchIDStr := strings.TrimSpace(c.PostForm("branch_id"))
+		if branchIDStr != "" {
+			if parsedBID, err := uuid.Parse(branchIDStr); err == nil && parsedBID != uuid.Nil {
+				branchID = &parsedBID
 			}
+		} else if scope.BranchID != nil {
+			branchID = scope.BranchID
 		}
-	} else if parsedBID, err := uuid.Parse(branchIDStr); err == nil && parsedBID != uuid.Nil {
-		branchID = &parsedBID
 	}
 
 	var employeeID *uuid.UUID
-	empIDStr := strings.TrimSpace(c.PostForm("employee_id"))
-	if empIDStr != "" {
-		if parsedEID, err := uuid.Parse(empIDStr); err == nil && parsedEID != uuid.Nil {
-			employeeID = &parsedEID
+	isEmp, _ := c.Get("is_employee")
+	if isEmp == true {
+		if authEmpID, exists := c.Get("employee_id"); exists {
+			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
+				employeeID = &aUUID
+			}
+		}
+	} else {
+		empIDStr := strings.TrimSpace(c.PostForm("employee_id"))
+		if empIDStr != "" {
+			if parsedEID, err := uuid.Parse(empIDStr); err == nil && parsedEID != uuid.Nil {
+				employeeID = &parsedEID
+			}
 		}
 	}
 
@@ -160,12 +209,21 @@ func (h *OperationVideoHandler) StreamVideo(c *gin.Context) {
 	}
 
 	roleVal, _ := c.Get("admin_role")
-	userRole, _ := roleVal.(string)
+	userRole := strings.ToUpper(strings.TrimSpace(fmt.Sprint(roleVal)))
+	if roleVal == nil {
+		userRole = ""
+	}
 	isEmployeeVal, _ := c.Get("is_employee")
 	isEmployee, _ := isEmployeeVal.(bool)
 
-	if isEmployee || (userRole != "SUPER_ADMIN" && userRole != "ADMIN" && userRole != "SUPERVISOR" && userRole != "MANAGEMENT") {
+	if isEmployee || (userRole != "SUPER_ADMIN" && userRole != "ADMIN" && userRole != "SUPERVISOR" && userRole != "MANAGEMENT" && userRole != "OWNER" && userRole != "GENERAL_MANAGER") {
 		c.JSON(http.StatusForbidden, gin.H{"error": ErrForbiddenVideoView.Error()})
+		return
+	}
+
+	scope, sErr := middleware.ResolveBranchScope(c)
+	if sErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": sErr.Error()})
 		return
 	}
 
@@ -175,8 +233,7 @@ func (h *OperationVideoHandler) StreamVideo(c *gin.Context) {
 		return
 	}
 
-	scope, sErr := middleware.ResolveBranchScope(c)
-	if sErr == nil && scope != nil && !scope.IsGlobal {
+	if !scope.IsGlobal {
 		var vBranchUUID *uuid.UUID
 		if video.BranchID != nil {
 			if parsed, pErr := uuid.Parse(*video.BranchID); pErr == nil {
@@ -221,111 +278,3 @@ func (h *OperationVideoHandler) StreamVideo(c *gin.Context) {
 	c.File(filePath)
 }
 
-// List returns operation videos filtered by date, employee name, or order number
-func (h *OperationVideoHandler) List(c *gin.Context) {
-	var filter OperationVideoFilter
-	if err := c.ShouldBindQuery(&filter); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "معاملات البحث غير صالحة"})
-		return
-	}
-
-	scope, sErr := middleware.ResolveBranchScope(c)
-	if sErr == nil && scope != nil && !scope.IsGlobal {
-		if scope.BranchID != nil {
-			filter.BranchID = scope.BranchID.String()
-		}
-	}
-
-	items, total, err := h.service.ListVideos(c.Request.Context(), filter)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في جلب قائمة الفيديوهات"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"data":  items,
-		"total": total,
-	})
-}
-
-// GetByID returns single operation video details
-func (h *OperationVideoHandler) GetByID(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الفيديو غير صالح"})
-		return
-	}
-
-	video, err := h.service.GetVideo(c.Request.Context(), id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "الفيديو غير موجود"})
-		return
-	}
-
-	scope, sErr := middleware.ResolveBranchScope(c)
-	if sErr == nil && scope != nil && !scope.IsGlobal {
-		var vBranchUUID *uuid.UUID
-		if video.BranchID != nil {
-			if parsed, pErr := uuid.Parse(*video.BranchID); pErr == nil {
-				vBranchUUID = &parsed
-			}
-		}
-		if !scope.AllowsBranch(vBranchUUID) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "الفيديو غير موجود"})
-			return
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"data": video})
-}
-
-// Delete marks video deleted and purges disk file
-func (h *OperationVideoHandler) Delete(c *gin.Context) {
-	roleVal, _ := c.Get("admin_role")
-	userRole, _ := roleVal.(string)
-	if userRole != "SUPER_ADMIN" && userRole != "ADMIN" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: حذف الفيديوهات مقتصر على الإدارة العليا"})
-		return
-	}
-
-	idStr := c.Param("id")
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الفيديو غير صالح"})
-		return
-	}
-
-	if err := h.service.DeleteVideo(c.Request.Context(), id, h.uploadBaseDir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف الفيديو"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "تم حذف الفيديو بنجاح"})
-}
-
-// Update updates video notes and/or order number
-func (h *OperationVideoHandler) Update(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الفيديو غير صالح"})
-		return
-	}
-
-	var req struct {
-		OrderNumber string `json:"order_number"`
-		Notes       string `json:"notes"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات التعديل غير صالحة"})
-		return
-	}
-
-	if err := h.service.UpdateVideo(c.Request.Context(), id, req.OrderNumber, req.Notes); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في تحديث بيانات الفيديو"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "تم تحديث بيانات الفيديو بنجاح"})
-}

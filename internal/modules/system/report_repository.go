@@ -1,0 +1,280 @@
+package system
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// normalizeDailyApp resolves the canonical app key and Arabic display label from
+// work_session.application_type -> work_session.app_orders_json -> employee.application_type.
+// Never falls back to a numeric identifier code (like "12").
+func normalizeDailyApp(wsAppType, wsAppOrdersJSON, empAppType string) (string, string) {
+	candidates := []string{strings.TrimSpace(wsAppType)}
+
+	if trimmed := strings.TrimSpace(wsAppOrdersJSON); trimmed != "" {
+		var entries []struct {
+			AppType string `json:"app_type"`
+			AppName string `json:"app_name"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &entries); err == nil {
+			for _, e := range entries {
+				if v := strings.TrimSpace(e.AppType); v != "" {
+					candidates = append(candidates, v)
+				}
+				if v := strings.TrimSpace(e.AppName); v != "" {
+					candidates = append(candidates, v)
+				}
+			}
+		}
+	}
+
+	if v := strings.TrimSpace(empAppType); v != "" {
+		candidates = append(candidates, v)
+	}
+
+	for _, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		low := strings.ToLower(raw)
+		switch {
+		case strings.Contains(low, "keeta") || strings.Contains(raw, "كيتا"):
+			return "keeta", "كيتا"
+		case strings.Contains(low, "ninja") || strings.Contains(raw, "نينجا"):
+			return "ninja", "نينجا"
+		case strings.Contains(low, "hunger") || strings.Contains(raw, "هنجر") || strings.Contains(raw, "هنقر"):
+			return "hunger", "هنقرستيشن"
+		case strings.Contains(low, "toyou") || strings.Contains(low, "toyo") || strings.Contains(raw, "تو يو"):
+			return "toyou", "تو يو"
+		}
+	}
+
+	return "other", "عام"
+}
+
+func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr string, branchID *uuid.UUID) (*DailyReportResponse, error) {
+	resp := &DailyReportResponse{
+		Date:         dateStr,
+		AppSummaries: make([]DailyAppSummary, 0),
+		Employees:    make([]DailyEmployeeRow, 0),
+		Rows:         make([]DailyEmployeeRow, 0),
+	}
+
+	query := r.db.WithContext(ctx).Table("work_sessions").
+		Select("work_sessions.employee_id, work_sessions.application_id, work_sessions.application_type, work_sessions.app_orders_json, work_sessions.motorcycle_number, work_sessions.orders_count, work_sessions.distance, work_sessions.fuel_cost, work_sessions.start_time, work_sessions.end_time, work_sessions.status, work_sessions.review_notes, work_sessions.is_reviewed, employees.name as employee_name, employees.key_number, employees.application_type as emp_application_type, branches.name as branch_name").
+		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("work_sessions.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
+
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	if t, err := time.ParseInLocation("2006-01-02", dateStr, riyadh); err == nil {
+		startOfDay := time.Date(t.Year(), t.Month(), t.Day(), 4, 30, 0, 0, riyadh)
+		endOfDay := startOfDay.Add(24 * time.Hour)
+		query = query.Where("work_sessions.start_time >= ? AND work_sessions.start_time < ?", startOfDay, endOfDay)
+	} else {
+		query = query.Where("DATE(work_sessions.start_time) = ?", dateStr)
+	}
+
+	if branchID != nil {
+		query = query.Where("employees.branch_id = ?", *branchID)
+	}
+
+	var rows []struct {
+		EmployeeID         string     `gorm:"column:employee_id"`
+		EmployeeName       string     `gorm:"column:employee_name"`
+		BranchName         string     `gorm:"column:branch_name"`
+		KeyNumber          string     `gorm:"column:key_number"`
+		ApplicationID      string     `gorm:"column:application_id"`
+		ApplicationType    string     `gorm:"column:application_type"`
+		AppOrdersJSON      string     `gorm:"column:app_orders_json"`
+		EmpApplicationType string     `gorm:"column:emp_application_type"`
+		MotorcycleNumber   string     `gorm:"column:motorcycle_number"`
+		OrdersCount        int        `gorm:"column:orders_count"`
+		Distance           float64    `gorm:"column:distance"`
+		FuelCost           float64    `gorm:"column:fuel_cost"`
+		StartTime          time.Time  `gorm:"column:start_time"`
+		EndTime            *time.Time `gorm:"column:end_time"`
+		Status             string     `gorm:"column:status"`
+		ReviewNotes        string     `gorm:"column:review_notes"`
+		IsReviewed         bool       `gorm:"column:is_reviewed"`
+	}
+
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	appSummaryMap := make(map[string]*DailyAppSummary)
+	appDriversMap := make(map[string]map[string]bool)
+
+	for _, row := range rows {
+		resp.TotalOrders += row.OrdersCount
+		resp.TotalKM += row.Distance
+		resp.TotalFuel += row.FuelCost
+		resp.TotalSessions++
+
+		dur := "0 ساعة"
+		if row.EndTime != nil {
+			d := row.EndTime.Sub(row.StartTime)
+			dur = fmt.Sprintf("%.1f ساعة", d.Hours())
+		}
+
+		appType, appName := normalizeDailyApp(row.ApplicationType, row.AppOrdersJSON, row.EmpApplicationType)
+
+		empRow := DailyEmployeeRow{
+			EmployeeID:       row.EmployeeID,
+			EmployeeName:     row.EmployeeName,
+			BranchName:       row.BranchName,
+			KeyNumber:        row.KeyNumber,
+			AppType:          appType,
+			AppName:          appName,
+			MotorcycleNumber: row.MotorcycleNumber,
+			SessionsCount:    1,
+			OrdersCount:      row.OrdersCount,
+			TotalOrders:      row.OrdersCount,
+			Distance:         row.Distance,
+			TotalKM:          row.Distance,
+			FuelCost:         row.FuelCost,
+			TotalFuel:        row.FuelCost,
+			WorkingDuration:  dur,
+			Status:           row.Status,
+			ReviewNotes:      row.ReviewNotes,
+			IsReviewed:       row.IsReviewed,
+		}
+		resp.Employees = append(resp.Employees, empRow)
+
+		if _, ok := appSummaryMap[appType]; !ok {
+			appSummaryMap[appType] = &DailyAppSummary{
+				AppType: appType,
+				AppName: appName,
+			}
+			appDriversMap[appType] = make(map[string]bool)
+		}
+		s := appSummaryMap[appType]
+		s.TotalOrders += row.OrdersCount
+		s.TotalKM += row.Distance
+		s.TotalFuel += row.FuelCost
+		if row.EmployeeID != "" && !appDriversMap[appType][row.EmployeeID] {
+			appDriversMap[appType][row.EmployeeID] = true
+			s.Count++
+		}
+	}
+
+	for _, s := range appSummaryMap {
+		resp.AppSummaries = append(resp.AppSummaries, *s)
+	}
+	resp.Rows = resp.Employees
+
+	return resp, nil
+}
+
+func (r *gormSystemRepository) GetReports(ctx context.Context, filter ReportFilter) ([]map[string]interface{}, int64, error) {
+	var total int64
+	query := r.db.WithContext(ctx).Table("work_sessions").
+		Select("work_sessions.*, employees.name as employee_name, employees.national_id, employees.key_number, employees.phone as employee_phone, employees.personal_image as employee_image, (employees.deleted_at IS NOT NULL) as employee_archived, branches.name as branch_name").
+		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("work_sessions.deleted_at IS NULL")
+
+	if filter.BranchID != nil {
+		query = query.Where("employees.branch_id = ?", *filter.BranchID)
+	}
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	if filter.StartDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", filter.StartDate, riyadh); err == nil {
+			query = query.Where("work_sessions.start_time >= ?", time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, riyadh))
+		} else {
+			query = query.Where("work_sessions.start_time >= ?", filter.StartDate)
+		}
+	}
+	if filter.EndDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", filter.EndDate, riyadh); err == nil {
+			endExclusive := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, riyadh).Add(24 * time.Hour)
+			query = query.Where("work_sessions.start_time < ?", endExclusive)
+		} else {
+			query = query.Where("work_sessions.start_time <= ?", filter.EndDate+" 23:59:59")
+		}
+	}
+	if filter.EmployeeID != "" {
+		query = query.Where("work_sessions.employee_id = ?", filter.EmployeeID)
+	}
+	if filter.IsReviewed != nil {
+		query = query.Where("work_sessions.is_reviewed = ?", *filter.IsReviewed)
+	}
+	if filter.Status != "" {
+		query = query.Where("work_sessions.status = ?", filter.Status)
+	}
+
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 10000 {
+		limit = 10000
+	}
+	page := filter.Page
+	if page <= 0 {
+		page = 1
+	}
+	offset := (page - 1) * limit
+
+	var results []map[string]interface{}
+	err := query.Order("work_sessions.start_time DESC").Offset(offset).Limit(limit).Find(&results).Error
+	if err != nil {
+		return nil, 0, err
+	}
+
+	for i := range results {
+		for _, imgCol := range []string{"start_km_image", "start_plate_image", "end_km_image"} {
+			if s, ok := results[i][imgCol].(string); ok && strings.HasPrefix(s, "data:") && len(s) > 4096 {
+				results[i][imgCol] = ""
+			}
+		}
+		results[i]["working_duration"] = "—"
+		startTime := parseReportTimestamp(results[i]["start_time"])
+		if !startTime.IsZero() {
+			endTime := parseReportTimestamp(results[i]["end_time"])
+			if !endTime.IsZero() {
+				d := endTime.Sub(startTime)
+				hours := int(d.Hours())
+				minutes := int(d.Minutes()) % 60
+				if hours > 0 && minutes > 0 {
+					results[i]["working_duration"] = fmt.Sprintf("%d س و %d د", hours, minutes)
+				} else if hours > 0 {
+					results[i]["working_duration"] = fmt.Sprintf("%d س", hours)
+				} else {
+					results[i]["working_duration"] = fmt.Sprintf("%d د", minutes)
+				}
+			} else {
+				results[i]["working_duration"] = "قائم الآن"
+			}
+		}
+	}
+
+	return results, total, nil
+}
+
+func parseReportTimestamp(v interface{}) time.Time {
+	switch t := v.(type) {
+	case time.Time:
+		return t
+	case *time.Time:
+		if t != nil {
+			return *t
+		}
+	case string:
+		for _, layout := range []string{time.RFC3339, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05"} {
+			if parsed, err := time.Parse(layout, t); err == nil {
+				return parsed
+			}
+		}
+	}
+	return time.Time{}
+}

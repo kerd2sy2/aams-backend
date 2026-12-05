@@ -65,7 +65,6 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 		apiV1.POST("/auth/login", middleware.StrictLoginLimiter(), m.AuthHandler.Login)
 		apiV1.POST("/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
 		apiV1.POST("/auth/refresh", middleware.RefreshTokenLimiter(), m.AuthHandler.RefreshToken)
-		apiV1.POST("/auth/google/login", middleware.StrictLoginLimiter(), m.AuthHandler.GoogleLogin)
 		// OTP login routes are disabled by default; enable only if ENABLE_OTP_LOGIN=true is explicitly set.
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_OTP_LOGIN")), "true") {
 			apiV1.POST("/auth/request-otp", middleware.StrictLoginLimiter(), m.OTPHandler.RequestOTP)
@@ -80,14 +79,12 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 
 // RegisterRoutes registers protected routes under the authenticated /api/v1 group.
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
-	// Me, Avatar & Google Auth links
+	// Me & Avatar
 	rg.GET("/me", m.AuthHandler.Me)
 	rg.POST("/me/avatar", m.AuthHandler.UpdateAvatar)
 	rg.PUT("/me/avatar", m.AuthHandler.UpdateAvatar)
 	rg.POST("/auth/me/avatar", m.AuthHandler.UpdateAvatar)
 	rg.PUT("/auth/me/avatar", m.AuthHandler.UpdateAvatar)
-	rg.POST("/auth/google/link", m.AuthHandler.LinkGoogle)
-	rg.POST("/auth/google/unlink", m.AuthHandler.UnlinkGoogle)
 
 	// User (Admin) management - Executive roles, ADMIN, or users with users.manage / users.view
 	adminOnly := rg.Group("/users")

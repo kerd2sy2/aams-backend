@@ -8,13 +8,21 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
 
 type InventoryRepository interface {
 	CreateItem(ctx context.Context, item *InventoryItem) error
 	UpdateItem(ctx context.Context, item *InventoryItem) error
 	DeleteItem(ctx context.Context, id uuid.UUID) error
 	FindItemByID(ctx context.Context, id uuid.UUID) (*InventoryItem, error)
+	LockItemForUpdate(ctx context.Context, id uuid.UUID) error
+	LockOilItemsForUpdate(ctx context.Context) error
 	FindByBarcode(ctx context.Context, barcode string) (*InventoryItem, error)
 	FindAllItems(ctx context.Context, itemType string) ([]InventoryItem, error)
 	GetStockByBranch(ctx context.Context, branchID *uuid.UUID) (map[uuid.UUID]int, error)
@@ -22,6 +30,7 @@ type InventoryRepository interface {
 	FindOilItemsWithStock(ctx context.Context, branchID *uuid.UUID) ([]InventoryItem, error)
 
 	CreateTransaction(ctx context.Context, tx *InventoryTransaction) error
+	FindTransactionByID(ctx context.Context, id uuid.UUID) (*InventoryTransaction, error)
 	FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, txType string, page, limit int) ([]InventoryTransaction, int64, error)
 	DeleteTransaction(ctx context.Context, id uuid.UUID) error
 	DeleteAllTransactions(ctx context.Context) error
@@ -32,8 +41,8 @@ type InventoryRepository interface {
 	FindPurchaseInvoices(ctx context.Context, branchID *uuid.UUID, search string, page, limit int) ([]PurchaseInvoice, int64, error)
 	FindPurchaseInvoiceByID(ctx context.Context, id uuid.UUID) (*PurchaseInvoice, error)
 	DeletePurchaseInvoice(ctx context.Context, id uuid.UUID) error
-	UpdateVehicleOilKM(ctx context.Context, plateNumber string, currentKM float64) error
-	FindVehicleByPlateOrID(ctx context.Context, id *uuid.UUID, plateNumber string) (*VehicleInfo, error)
+	UpdateVehicleOilKM(ctx context.Context, plateNumber string, currentKM float64, branchID *uuid.UUID) error
+	FindVehicleByPlateOrID(ctx context.Context, id *uuid.UUID, plateNumber string, branchID *uuid.UUID) (*VehicleInfo, error)
 	FindDriversForOilNotify(ctx context.Context, employeeID *uuid.UUID, plateNumber string) ([]BikeDriverNotifyInfo, error)
 	SaveOilNotification(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, title, body string) error
 }
@@ -62,7 +71,7 @@ func NewInventoryRepository(db *gorm.DB) InventoryRepository {
 }
 
 func (r *gormInventoryRepository) likeOp() string {
-	if r.db.Dialector.Name() == "postgres" {
+	if r.db.Name() == "postgres" {
 		return "ILIKE"
 	}
 	return "LIKE"
@@ -86,6 +95,25 @@ func (r *gormInventoryRepository) FindItemByID(ctx context.Context, id uuid.UUID
 		return nil, err
 	}
 	return &item, nil
+}
+
+func (r *gormInventoryRepository) LockItemForUpdate(ctx context.Context, id uuid.UUID) error {
+	if r.db.Name() != "postgres" {
+		return nil
+	}
+	var item InventoryItem
+	return r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", id).Error
+}
+
+func (r *gormInventoryRepository) LockOilItemsForUpdate(ctx context.Context) error {
+	if r.db.Name() != "postgres" {
+		return nil
+	}
+	var ids []uuid.UUID
+	return r.db.WithContext(ctx).Model(&InventoryItem{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("LOWER(type) = ?", "oil").
+		Pluck("id", &ids).Error
 }
 
 func (r *gormInventoryRepository) FindByBarcode(ctx context.Context, barcode string) (*InventoryItem, error) {
@@ -190,13 +218,21 @@ func (r *gormInventoryRepository) HasRecentOilDispense(ctx context.Context, plat
 	like := r.likeOp()
 	err := r.db.WithContext(ctx).
 		Model(&InventoryTransaction{}).
-		Where("type = ? AND created_at >= ? AND notes "+like+" ?", "out", cutoff, "%"+clean+"%").
+		Where("type = ? AND created_at >= ? AND notes "+like+" ?", "out", cutoff, "%"+escapeLike(clean)+"%").
 		Count(&count).Error
 	return count > 0, err
 }
 
 func (r *gormInventoryRepository) CreateTransaction(ctx context.Context, tx *InventoryTransaction) error {
 	return r.db.WithContext(ctx).Create(tx).Error
+}
+
+func (r *gormInventoryRepository) FindTransactionByID(ctx context.Context, id uuid.UUID) (*InventoryTransaction, error) {
+	var tx InventoryTransaction
+	if err := r.db.WithContext(ctx).First(&tx, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	return &tx, nil
 }
 
 func (r *gormInventoryRepository) FindTransactions(ctx context.Context, itemID *uuid.UUID, branchID *uuid.UUID, txType string, page, limit int) ([]InventoryTransaction, int64, error) {
@@ -235,212 +271,4 @@ func (r *gormInventoryRepository) DeleteTransaction(ctx context.Context, id uuid
 
 func (r *gormInventoryRepository) DeleteAllTransactions(ctx context.Context) error {
 	return r.db.WithContext(ctx).Where("1 = 1").Delete(&InventoryTransaction{}).Error
-}
-
-func (r *gormInventoryRepository) CreatePurchaseInvoice(ctx context.Context, invoice *PurchaseInvoice, stockTxs []*InventoryTransaction) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(invoice).Error; err != nil {
-			return err
-		}
-		for _, stx := range stockTxs {
-			if err := tx.Create(stx).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (r *gormInventoryRepository) FindPurchaseInvoices(ctx context.Context, branchID *uuid.UUID, search string, page, limit int) ([]PurchaseInvoice, int64, error) {
-	var invoices []PurchaseInvoice
-	var total int64
-
-	query := r.db.WithContext(ctx).Model(&PurchaseInvoice{}).Preload("Items.Item")
-
-	if branchID != nil {
-		query = query.Where("branch_id = ?", *branchID)
-	}
-	if search != "" {
-		s := "%" + search + "%"
-		query = query.Where("invoice_number LIKE ? OR supplier_name LIKE ? OR notes LIKE ?", s, s, s)
-	}
-
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	offset := (page - 1) * limit
-	err := query.Order("invoice_date DESC, created_at DESC").Offset(offset).Limit(limit).Find(&invoices).Error
-	return invoices, total, err
-}
-
-func (r *gormInventoryRepository) FindPurchaseInvoiceByID(ctx context.Context, id uuid.UUID) (*PurchaseInvoice, error) {
-	var invoice PurchaseInvoice
-	if err := r.db.WithContext(ctx).Preload("Items.Item").First(&invoice, "id = ?", id).Error; err != nil {
-		return nil, err
-	}
-	return &invoice, nil
-}
-
-func (r *gormInventoryRepository) DeletePurchaseInvoice(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var invoice PurchaseInvoice
-		if err := tx.First(&invoice, "id = ?", id).Error; err != nil {
-			return errors.New("الفاتورة غير موجودة")
-		}
-
-		// Reverse stock-in transactions linked by invoice_id
-		delByID := tx.Where("invoice_id = ?", id).Delete(&InventoryTransaction{})
-		if delByID.Error != nil {
-			return delByID.Error
-		}
-
-		// Legacy fallback: for invoices created before invoice_id column existed
-		if delByID.RowsAffected == 0 && strings.TrimSpace(invoice.InvoiceNumber) != "" {
-			legacyNote := "وارد فاتورة مشتريات رقم " + strings.TrimSpace(invoice.InvoiceNumber)
-			if err := tx.Where("type = ? AND notes = ?", "in", legacyNote).Delete(&InventoryTransaction{}).Error; err != nil {
-				return err
-			}
-		}
-
-		return tx.Delete(&PurchaseInvoice{}, "id = ?", id).Error
-	})
-}
-
-func extractDigitsFromPlate(plate string) string {
-	var b strings.Builder
-	for _, r := range plate {
-		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		} else if r >= '٠' && r <= '٩' {
-			b.WriteRune('0' + (r - '٠'))
-		}
-	}
-	return b.String()
-}
-
-func (r *gormInventoryRepository) UpdateVehicleOilKM(ctx context.Context, plateNumber string, currentKM float64) error {
-	clean := strings.TrimSpace(plateNumber)
-	if clean == "" {
-		return nil
-	}
-	now := time.Now()
-	updates := map[string]interface{}{
-		"last_oil_change_km":   currentKM,
-		"last_oil_change_date": &now,
-		"updated_at":           now,
-	}
-	if currentKM > 0 {
-		updates["current_km"] = gorm.Expr("GREATEST(COALESCE(current_km, 0), ?)", currentKM)
-	}
-	like := r.likeOp()
-	cond1 := "deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?)"
-	tx := r.db.WithContext(ctx).Table("vehicles").
-		Where(cond1, clean, clean+"%", "%"+clean+"%").
-		Updates(updates)
-	if tx.Error == nil && tx.RowsAffected == 0 {
-		digits := extractDigitsFromPlate(clean)
-		if len(digits) >= 3 {
-			cond2 := "deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?)"
-			return r.db.WithContext(ctx).Table("vehicles").
-				Where(cond2, digits, digits+" %", digits+"%").
-				Updates(updates).Error
-		}
-	}
-	return tx.Error
-}
-
-func (r *gormInventoryRepository) FindVehicleByPlateOrID(ctx context.Context, id *uuid.UUID, plateNumber string) (*VehicleInfo, error) {
-	like := r.likeOp()
-	query := r.db.WithContext(ctx).Table("vehicles").Where("deleted_at IS NULL")
-	clean := strings.TrimSpace(plateNumber)
-	if id != nil && *id != uuid.Nil {
-		query = query.Where("id = ?", *id)
-	} else if clean != "" {
-		cond := "TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?"
-		query = query.Where(cond, clean, clean+"%", "%"+clean+"%")
-	} else {
-		return nil, errors.New("لا توجد بيانات للبحث عن الدباب")
-	}
-
-	var v VehicleInfo
-	if err := query.First(&v).Error; err != nil {
-		if id == nil || *id == uuid.Nil {
-			digits := extractDigitsFromPlate(clean)
-			if len(digits) >= 3 {
-				cond2 := "deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?)"
-				if err2 := r.db.WithContext(ctx).Table("vehicles").
-					Where(cond2, digits, digits+" %", digits+"%").
-					First(&v).Error; err2 == nil {
-					return &v, nil
-				}
-			}
-		}
-		return nil, err
-	}
-	return &v, nil
-}
-
-func (r *gormInventoryRepository) FindDriversForOilNotify(ctx context.Context, employeeID *uuid.UUID, plateNumber string) ([]BikeDriverNotifyInfo, error) {
-	seen := make(map[uuid.UUID]bool)
-	var result []BikeDriverNotifyInfo
-
-	if employeeID != nil && *employeeID != uuid.Nil {
-		var emp BikeDriverNotifyInfo
-		err := r.db.WithContext(ctx).Table("employees").
-			Select("id, name, push_token, language, branch_id").
-			Where("id = ? AND deleted_at IS NULL", *employeeID).
-			First(&emp).Error
-		if err == nil && emp.ID != uuid.Nil {
-			seen[emp.ID] = true
-			result = append(result, emp)
-		}
-	}
-
-	clean := strings.TrimSpace(plateNumber)
-	if clean != "" {
-		like := r.likeOp()
-		var matched []BikeDriverNotifyInfo
-		cond1 := "deleted_at IS NULL AND (TRIM(motorcycle_number) = ? OR motorcycle_number " + like + " ? OR motorcycle_number " + like + " ?)"
-		_ = r.db.WithContext(ctx).Table("employees").
-			Select("id, name, push_token, language, branch_id").
-			Where(cond1, clean, clean+"%", "%"+clean+"%").
-			Find(&matched).Error
-
-		if len(matched) == 0 {
-			digits := extractDigitsFromPlate(clean)
-			if len(digits) >= 3 {
-				cond2 := "deleted_at IS NULL AND (TRIM(motorcycle_number) = ? OR motorcycle_number " + like + " ? OR motorcycle_number " + like + " ?)"
-				_ = r.db.WithContext(ctx).Table("employees").
-					Select("id, name, push_token, language, branch_id").
-					Where(cond2, digits, digits+"%", "%"+digits+"%").
-					Find(&matched).Error
-			}
-		}
-
-		for _, emp := range matched {
-			if emp.ID != uuid.Nil && !seen[emp.ID] {
-				seen[emp.ID] = true
-				result = append(result, emp)
-			}
-		}
-	}
-
-	return result, nil
-}
-
-func (r *gormInventoryRepository) SaveOilNotification(ctx context.Context, empID uuid.UUID, branchID *uuid.UUID, title, body string) error {
-	now := time.Now()
-	notif := map[string]interface{}{
-		"id":          uuid.New(),
-		"employee_id": empID,
-		"branch_id":   branchID,
-		"title":       title,
-		"body":        body,
-		"type":        "OIL_DISPENSED",
-		"status":      "unread",
-		"created_at":  now,
-		"updated_at":  now,
-	}
-	return r.db.WithContext(ctx).Table("notifications").Create(notif).Error
 }

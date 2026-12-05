@@ -32,9 +32,21 @@ func (h *HRLegalHandler) verifyInvestigationBranchAccess(c *gin.Context, id uuid
 }
 
 func (h *HRLegalHandler) CreateInvestigation(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	var req CreateInvestigationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
+		return
+	}
+	empID, parseErr := uuid.Parse(req.EmployeeID)
+	if parseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الموظف غير صالح"})
+		return
+	}
+	if !h.verifyEmployeeBranchAccess(c, scope, empID) {
 		return
 	}
 
@@ -70,11 +82,22 @@ func (h *HRLegalHandler) UpdateInvestigation(c *gin.Context) {
 	if _, ok := h.verifyInvestigationBranchAccess(c, id); !ok {
 		return
 	}
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 
 	var req UpdateInvestigationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
+	}
+	if req.EmployeeID != "" {
+		if empID, err := uuid.Parse(req.EmployeeID); err == nil {
+			if !h.verifyEmployeeBranchAccess(c, scope, empID) {
+				return
+			}
+		}
 	}
 
 	resp, err := h.svc.UpdateInvestigation(c.Request.Context(), id, req)
@@ -103,7 +126,14 @@ func (h *HRLegalHandler) DeleteInvestigation(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) GetAllInvestigations(c *gin.Context) {
-	branchID := getBranchID(c)
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
+	var branchID *uuid.UUID
+	if !scope.IsGlobal || scope.BranchID != nil {
+		branchID = scope.BranchID
+	}
 	list, err := h.svc.GetAllInvestigations(c.Request.Context(), branchID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب السجلات"})
@@ -229,9 +259,17 @@ func (h *HRLegalHandler) RejectInvestigation(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) GetPendingInvestigationCount(c *gin.Context) {
-	count, err := h.svc.GetPendingInvestigationCount(c.Request.Context())
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
+	var branchID *uuid.UUID
+	if !scope.IsGlobal || scope.BranchID != nil {
+		branchID = scope.BranchID
+	}
+	count, err := h.svc.GetPendingInvestigationCount(c.Request.Context(), branchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب عدد الطلبات المعلقة"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"pending_count": count})

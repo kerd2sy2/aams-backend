@@ -3,6 +3,7 @@ package ticket
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ type SupportTicketRepository interface {
 	FindAll(ctx context.Context, filter SupportTicketFilter) ([]SupportTicket, int64, error)
 	FindLatestGeneralComplaintByEmployee(ctx context.Context, employeeID uuid.UUID) (*SupportTicket, error)
 	AppendViolationHistoryStep(ctx context.Context, violationID uuid.UUID, stepType, title, details string) error
+	VerifyViolationAccess(ctx context.Context, violationID uuid.UUID, employeeID *uuid.UUID, branchID *uuid.UUID) error
+	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error)
 }
 
 type gormSupportTicketRepository struct {
@@ -218,4 +221,43 @@ func (r *gormSupportTicketRepository) AppendViolationHistoryStep(ctx context.Con
 		Table("traffic_violations").
 		Where("id = ?", violationID).
 		Update("history_log", string(encoded)).Error
+}
+
+func (r *gormSupportTicketRepository) VerifyViolationAccess(ctx context.Context, violationID uuid.UUID, employeeID *uuid.UUID, branchID *uuid.UUID) error {
+	var row struct {
+		EmployeeID *uuid.UUID `gorm:"column:employee_id"`
+		BranchID   *uuid.UUID `gorm:"column:branch_id"`
+	}
+	if err := r.db.WithContext(ctx).
+		Table("traffic_violations").
+		Select("employee_id, branch_id").
+		Where("id = ? AND deleted_at IS NULL", violationID).
+		First(&row).Error; err != nil {
+		return errors.New("المخالفة غير موجودة")
+	}
+	if employeeID != nil && *employeeID != uuid.Nil {
+		if row.EmployeeID == nil || *row.EmployeeID != *employeeID {
+			return errors.New("غير مصرح: المخالفة لا تخص هذا الموظف")
+		}
+	}
+	if branchID != nil && *branchID != uuid.Nil {
+		if row.BranchID == nil || *row.BranchID != *branchID {
+			return errors.New("غير مصرح: المخالفة تابعة لفرع آخر")
+		}
+	}
+	return nil
+}
+
+func (r *gormSupportTicketRepository) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error) {
+	var row struct {
+		BranchID *uuid.UUID `gorm:"column:branch_id"`
+	}
+	if err := r.db.WithContext(ctx).
+		Table("employees").
+		Select("branch_id").
+		Where("id = ? AND deleted_at IS NULL", empID).
+		First(&row).Error; err != nil {
+		return nil, err
+	}
+	return row.BranchID, nil
 }

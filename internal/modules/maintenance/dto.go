@@ -1,8 +1,6 @@
 package maintenance
 
 import (
-	"time"
-
 	"github.com/google/uuid"
 )
 
@@ -58,15 +56,4 @@ func (f *MaintenanceRequestFilter) GetEffectivePage() int {
 		return f.Page
 	}
 	return 1
-}
-
-type MaintenanceLogContractDTO struct {
-	ID         uuid.UUID  `json:"id"`
-	EmployeeID *uuid.UUID `json:"employee_id"`
-	Type       string     `json:"type"`
-	Details    string     `json:"details"`
-	DistanceAt float64    `json:"distance_at"`
-	Cost       float64    `json:"cost"`
-	AdminName  string     `json:"admin_name"`
-	CreatedAt  time.Time  `json:"created_at"`
 }

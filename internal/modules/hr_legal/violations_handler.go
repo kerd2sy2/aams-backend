@@ -8,14 +8,25 @@ import (
 )
 
 func (h *HRLegalHandler) CreateViolation(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	var req CreateTrafficViolationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
-	if bid := getBranchID(c); bid != nil {
-		req.BranchID = bid
+	if req.EmployeeID != nil && *req.EmployeeID != uuid.Nil {
+		if !h.verifyEmployeeBranchAccess(c, scope, *req.EmployeeID) {
+			return
+		}
+	}
+	if !scope.IsGlobal {
+		req.BranchID = scope.BranchID
+	} else if req.BranchID == nil && scope.BranchID != nil {
+		req.BranchID = scope.BranchID
 	}
 
 	v, err := h.svc.CreateViolation(c.Request.Context(), req)
@@ -27,16 +38,40 @@ func (h *HRLegalHandler) CreateViolation(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) UpdateViolation(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
 	}
+	existing, err := h.svc.GetViolationByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "المخالفة غير موجودة"})
+		return
+	}
+	if !scope.IsGlobal {
+		targetBranch := existing.BranchID
+		if targetBranch == nil && existing.EmployeeID != nil {
+			targetBranch = h.svc.GetEmployeeBranchID(c.Request.Context(), *existing.EmployeeID)
+		}
+		if !scope.AllowsBranch(targetBranch) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بتعديل مخالفة فرع آخر"})
+			return
+		}
+	}
 
 	var req UpdateTrafficViolationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
+	}
+	if req.EmployeeID != nil && *req.EmployeeID != uuid.Nil {
+		if !h.verifyEmployeeBranchAccess(c, scope, *req.EmployeeID) {
+			return
+		}
 	}
 
 	v, err := h.svc.UpdateViolation(c.Request.Context(), id, req)
@@ -48,10 +83,29 @@ func (h *HRLegalHandler) UpdateViolation(c *gin.Context) {
 }
 
 func (h *HRLegalHandler) DeleteViolation(c *gin.Context) {
+	scope, ok := resolveHRBranchScope(c)
+	if !ok {
+		return
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف غير صالح"})
 		return
+	}
+	existing, err := h.svc.GetViolationByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "المخالفة غير موجودة"})
+		return
+	}
+	if !scope.IsGlobal {
+		targetBranch := existing.BranchID
+		if targetBranch == nil && existing.EmployeeID != nil {
+			targetBranch = h.svc.GetEmployeeBranchID(c.Request.Context(), *existing.EmployeeID)
+		}
+		if !scope.AllowsBranch(targetBranch) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بحذف مخالفة فرع آخر"})
+			return
+		}
 	}
 
 	if err := h.svc.DeleteViolation(c.Request.Context(), id); err != nil {
@@ -68,32 +122,40 @@ func (h *HRLegalHandler) GetAllViolations(c *gin.Context) {
 		return
 	}
 
-	// 1. Explicitly parse employee_id if provided in query
-	if empStr := c.Query("employee_id"); empStr != "" {
-		if parsed, err := uuid.Parse(empStr); err == nil {
-			filter.EmployeeID = &parsed
+	var adminBranchID *uuid.UUID
+	if empID, isEmp := isEmployeeCaller(c); isEmp {
+		if empID == uuid.Nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
+			return
 		}
-	}
-
-	// 2. Explicitly parse branch_id if provided in query
-	if branchStr := c.Query("branch_id"); branchStr != "" {
-		if parsed, err := uuid.Parse(branchStr); err == nil {
-			filter.BranchID = &parsed
+		filter.EmployeeID = &empID
+		filter.BranchID = nil
+	} else {
+		scope, ok := resolveHRBranchScope(c)
+		if !ok {
+			return
 		}
-	}
-
-	// 3. If the authenticated user is an employee (delegate), FORCE filter to strictly their own employee_id
-	if isEmp, _ := c.Get("is_employee"); isEmp == true {
-		if empIDVal, exists := c.Get("employee_id"); exists {
-			if empID, ok := empIDVal.(uuid.UUID); ok {
-				filter.EmployeeID = &empID
+		if empStr := c.Query("employee_id"); empStr != "" {
+			if parsed, err := uuid.Parse(empStr); err == nil {
+				filter.EmployeeID = &parsed
 			}
 		}
+		if scope.IsGlobal {
+			if branchStr := c.Query("branch_id"); branchStr != "" {
+				if parsed, err := uuid.Parse(branchStr); err == nil {
+					filter.BranchID = &parsed
+				}
+			}
+			adminBranchID = scope.BranchID
+		} else {
+			adminBranchID = scope.BranchID
+			filter.BranchID = scope.BranchID
+		}
 	}
 
-	list, total, totalAmount, deductedAmount, err := h.svc.GetAllViolations(c.Request.Context(), filter, getBranchID(c))
+	list, total, totalAmount, deductedAmount, err := h.svc.GetAllViolations(c.Request.Context(), filter, adminBranchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر جلب المخالفات"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{

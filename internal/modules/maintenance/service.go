@@ -3,6 +3,7 @@ package maintenance
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/google/uuid"
 )
@@ -10,7 +11,8 @@ import (
 type MaintenanceService interface {
 	// Maintenance Logs
 	GetEmployeeLogs(ctx context.Context, empID uuid.UUID, limit int) ([]MaintenanceLog, error)
-	GetAllLogs(ctx context.Context, page, limit int) ([]MaintenanceLog, int64, error)
+	GetAllLogs(ctx context.Context, page, limit int, branchID *uuid.UUID) ([]MaintenanceLog, int64, error)
+	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error)
 
 	// Maintenance Requests
 	CreateRequest(ctx context.Context, req CreateMaintenanceRequestRequest, adminBranchID *uuid.UUID) (*MaintenanceRequest, error)
@@ -18,10 +20,6 @@ type MaintenanceService interface {
 	DeleteRequest(ctx context.Context, id uuid.UUID) error
 	GetRequestByID(ctx context.Context, id uuid.UUID) (*MaintenanceRequest, error)
 	GetAllRequests(ctx context.Context, filter MaintenanceRequestFilter, adminBranchID *uuid.UUID) ([]MaintenanceRequest, int64, error)
-
-	// Contract implementations
-	RecordMaintenanceLog(ctx context.Context, empID *uuid.UUID, maintType string, details string, distanceAt, cost float64, adminName string) error
-	GetLastOilChange(ctx context.Context, empID uuid.UUID) (*MaintenanceLogContractDTO, error)
 }
 
 type maintenanceService struct {
@@ -36,11 +34,20 @@ func (s *maintenanceService) GetEmployeeLogs(ctx context.Context, empID uuid.UUI
 	return s.repo.FindByEmployeeID(ctx, empID, limit)
 }
 
-func (s *maintenanceService) GetAllLogs(ctx context.Context, page, limit int) ([]MaintenanceLog, int64, error) {
-	return s.repo.FindAllLogs(ctx, page, limit)
+func (s *maintenanceService) GetAllLogs(ctx context.Context, page, limit int, branchID *uuid.UUID) ([]MaintenanceLog, int64, error) {
+	return s.repo.FindAllLogs(ctx, page, limit, branchID)
+}
+
+func (s *maintenanceService) GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) (*uuid.UUID, error) {
+	return s.repo.FindEmployeeBranchID(ctx, empID)
 }
 
 func (s *maintenanceService) CreateRequest(ctx context.Context, req CreateMaintenanceRequestRequest, adminBranchID *uuid.UUID) (*MaintenanceRequest, error) {
+	if math.IsNaN(req.EstimatedCost) || math.IsInf(req.EstimatedCost, 0) || req.EstimatedCost < 0 ||
+		math.IsNaN(req.ActualCost) || math.IsInf(req.ActualCost, 0) || req.ActualCost < 0 {
+		return nil, errors.New("التكلفة غير صالحة")
+	}
+
 	priority := "MEDIUM"
 	if req.Priority != "" {
 		priority = req.Priority
@@ -50,8 +57,9 @@ func (s *maintenanceService) CreateRequest(ctx context.Context, req CreateMainte
 		status = req.Status
 	}
 
+	// Enforce server-resolved branch scope when caller is branch-scoped
 	branchID := req.BranchID
-	if branchID == nil && adminBranchID != nil {
+	if adminBranchID != nil {
 		branchID = adminBranchID
 	}
 
@@ -76,6 +84,12 @@ func (s *maintenanceService) CreateRequest(ctx context.Context, req CreateMainte
 }
 
 func (s *maintenanceService) UpdateRequest(ctx context.Context, id uuid.UUID, req UpdateMaintenanceRequestRequest) (*MaintenanceRequest, error) {
+	if req.EstimatedCost != nil && (math.IsNaN(*req.EstimatedCost) || math.IsInf(*req.EstimatedCost, 0) || *req.EstimatedCost < 0) {
+		return nil, errors.New("التكلفة المتوقعة غير صالحة")
+	}
+	if req.ActualCost != nil && (math.IsNaN(*req.ActualCost) || math.IsInf(*req.ActualCost, 0) || *req.ActualCost < 0) {
+		return nil, errors.New("التكلفة الفعلية غير صالحة")
+	}
 	m, err := s.repo.FindRequestByID(ctx, id)
 	if err != nil {
 		return nil, errors.New("طلب الصيانة غير موجود")
@@ -131,34 +145,4 @@ func (s *maintenanceService) GetAllRequests(ctx context.Context, filter Maintena
 		filter.BranchID = adminBranchID
 	}
 	return s.repo.FindAllRequests(ctx, filter)
-}
-
-func (s *maintenanceService) RecordMaintenanceLog(ctx context.Context, empID *uuid.UUID, maintType string, details string, distanceAt, cost float64, adminName string) error {
-	log := &MaintenanceLog{
-		ID:         uuid.New(),
-		EmployeeID: empID,
-		Type:       maintType,
-		Details:    details,
-		DistanceAt: distanceAt,
-		Cost:       cost,
-		AdminName:  adminName,
-	}
-	return s.repo.CreateLog(ctx, log)
-}
-
-func (s *maintenanceService) GetLastOilChange(ctx context.Context, empID uuid.UUID) (*MaintenanceLogContractDTO, error) {
-	log, err := s.repo.FindLastOilChange(ctx, empID)
-	if err != nil {
-		return nil, err
-	}
-	return &MaintenanceLogContractDTO{
-		ID:         log.ID,
-		EmployeeID: log.EmployeeID,
-		Type:       log.Type,
-		Details:    log.Details,
-		DistanceAt: log.DistanceAt,
-		Cost:       log.Cost,
-		AdminName:  log.AdminName,
-		CreatedAt:  log.CreatedAt,
-	}, nil
 }

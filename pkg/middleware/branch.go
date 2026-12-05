@@ -87,8 +87,17 @@ func hasCrossBranchPermission(admin *domain.Admin, role string) bool {
 			"custody.all_branches",
 		}
 		for _, p := range multiBranchPerms {
-			if checkAdminPermission(admin, p) {
-				return true
+			if admin.PermissionsConfigured {
+				if checkAdminPermission(admin, p) {
+					return true
+				}
+			} else if admin.RoleObj != nil && admin.RoleObj.Permissions != "" {
+				for _, rp := range parsePermissionsList(admin.RoleObj.Permissions) {
+					trimmed := strings.TrimSpace(rp)
+					if trimmed == "*" || strings.EqualFold(trimmed, p) {
+						return true
+					}
+				}
 			}
 		}
 	}

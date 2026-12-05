@@ -11,8 +11,8 @@ type AuditService interface {
 	IAuditLogger
 	GetLogs(ctx context.Context, branchID *uuid.UUID, page, limit int) ([]AuditLog, int64, error)
 	ClearLogs(ctx context.Context, branchID *uuid.UUID) error
-	BulkDeleteLogs(ctx context.Context, ids []uuid.UUID) error
-	DeleteLog(ctx context.Context, id uuid.UUID) error
+	BulkDeleteLogs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) error
+	DeleteLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID) error
 	LogAction(ctx context.Context, adminName, action, details, ipAddress string, branchID *uuid.UUID) error
 }
 
@@ -48,10 +48,10 @@ func (s *auditService) ClearLogs(ctx context.Context, branchID *uuid.UUID) error
 	return s.repo.ClearAuditLogs(ctx, branchID)
 }
 
-func (s *auditService) BulkDeleteLogs(ctx context.Context, ids []uuid.UUID) error {
-	return s.repo.BulkDeleteAuditLogs(ctx, ids)
+func (s *auditService) BulkDeleteLogs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) error {
+	return s.repo.BulkDeleteAuditLogs(ctx, ids, branchID)
 }
 
-func (s *auditService) DeleteLog(ctx context.Context, id uuid.UUID) error {
-	return s.repo.DeleteAuditLog(ctx, id)
+func (s *auditService) DeleteLog(ctx context.Context, id uuid.UUID, branchID *uuid.UUID) error {
+	return s.repo.DeleteAuditLog(ctx, id, branchID)
 }

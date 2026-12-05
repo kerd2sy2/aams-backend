@@ -23,7 +23,7 @@ func (r *gormOTPRepository) Create(ctx context.Context, otp *OTPRequest) error {
 		if err := r.db.WithContext(ctx).Table("employees").
 			Select("employees.id, employees.name, employees.branch_id, branches.name as branch_name").
 			Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
-			Where("employees.national_id = ?", otp.NationalID).
+			Where("employees.national_id = ? AND employees.deleted_at IS NULL", otp.NationalID).
 			First(&emp).Error; err == nil && emp.ID != uuid.Nil {
 			otp.EmployeeID = &emp.ID
 			if otp.EmployeeName == "" {
@@ -72,10 +72,13 @@ func (r *gormOTPRepository) Update(ctx context.Context, otp *OTPRequest) error {
 	return r.db.WithContext(ctx).Save(otp).Error
 }
 
-func (r *gormOTPRepository) FindAll(ctx context.Context, query OTPListQuery) ([]OTPRequest, int64, error) {
+func (r *gormOTPRepository) FindAll(ctx context.Context, query OTPListQuery, branchID *uuid.UUID) ([]OTPRequest, int64, error) {
 	var list []OTPRequest
 	var total int64
 	q := r.db.WithContext(ctx).Model(&OTPRequest{})
+	if branchID != nil {
+		q = q.Where("branch_id = ?", *branchID)
+	}
 	if query.Status != "" {
 		q = q.Where("LOWER(status) = LOWER(?)", query.Status)
 	}
@@ -87,8 +90,14 @@ func (r *gormOTPRepository) FindAll(ctx context.Context, query OTPListQuery) ([]
 	limit := query.Limit
 	if limit <= 0 {
 		limit = 20
+	} else if limit > 200 {
+		limit = 200
 	}
-	err := q.Order("created_at DESC").Offset(query.Offset).Limit(limit).Find(&list).Error
+	offset := query.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&list).Error
 	return list, total, err
 }
 

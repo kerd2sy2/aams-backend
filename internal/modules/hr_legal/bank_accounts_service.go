@@ -8,10 +8,6 @@ import (
 )
 
 func (s *hrLegalService) CreateBankAccount(ctx context.Context, req CreateEmployeeBankAccountRequest) (*EmployeeBankAccount, error) {
-	if req.IsDefault {
-		_ = s.repo.ClearDefaultBankAccount(ctx, req.EmployeeID)
-	}
-
 	acc := &EmployeeBankAccount{
 		ID:               uuid.New(),
 		EmployeeID:       req.EmployeeID,
@@ -21,35 +17,48 @@ func (s *hrLegalService) CreateBankAccount(ctx context.Context, req CreateEmploy
 		IsDefault:        req.IsDefault,
 	}
 
-	if err := s.repo.CreateBankAccount(ctx, acc); err != nil {
+	err := s.repo.WithTransaction(ctx, func(txRepo HRLegalRepository) error {
+		if req.IsDefault {
+			if err := txRepo.ClearDefaultBankAccount(ctx, req.EmployeeID); err != nil {
+				return err
+			}
+		}
+		return txRepo.CreateBankAccount(ctx, acc)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.repo.FindBankAccountByID(ctx, acc.ID)
 }
 
 func (s *hrLegalService) UpdateBankAccount(ctx context.Context, id uuid.UUID, req UpdateEmployeeBankAccountRequest) (*EmployeeBankAccount, error) {
-	acc, err := s.repo.FindBankAccountByID(ctx, id)
+	err := s.repo.WithTransaction(ctx, func(txRepo HRLegalRepository) error {
+		acc, err := txRepo.FindBankAccountByID(ctx, id)
+		if err != nil {
+			return errors.New("الحساب البنكي غير موجود")
+		}
+
+		if req.BankName != nil {
+			acc.BankName = *req.BankName
+		}
+		if req.IBAN != nil {
+			acc.IBAN = *req.IBAN
+		}
+		if req.AccountOwnerName != nil {
+			acc.AccountOwnerName = *req.AccountOwnerName
+		}
+		if req.IsDefault != nil && *req.IsDefault {
+			if err := txRepo.ClearDefaultBankAccount(ctx, acc.EmployeeID); err != nil {
+				return err
+			}
+			acc.IsDefault = true
+		} else if req.IsDefault != nil {
+			acc.IsDefault = *req.IsDefault
+		}
+
+		return txRepo.UpdateBankAccount(ctx, acc)
+	})
 	if err != nil {
-		return nil, errors.New("الحساب البنكي غير موجود")
-	}
-
-	if req.BankName != nil {
-		acc.BankName = *req.BankName
-	}
-	if req.IBAN != nil {
-		acc.IBAN = *req.IBAN
-	}
-	if req.AccountOwnerName != nil {
-		acc.AccountOwnerName = *req.AccountOwnerName
-	}
-	if req.IsDefault != nil && *req.IsDefault {
-		_ = s.repo.ClearDefaultBankAccount(ctx, acc.EmployeeID)
-		acc.IsDefault = true
-	} else if req.IsDefault != nil {
-		acc.IsDefault = *req.IsDefault
-	}
-
-	if err := s.repo.UpdateBankAccount(ctx, acc); err != nil {
 		return nil, err
 	}
 	return s.repo.FindBankAccountByID(ctx, id)

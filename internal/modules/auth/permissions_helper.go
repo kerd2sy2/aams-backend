@@ -25,23 +25,6 @@ func extractDigits(s string) string {
 	return b.String()
 }
 
-func GetAppArabicName(appName string) string {
-	switch strings.ToLower(strings.TrimSpace(appName)) {
-	case "ohda", "custody":
-		return "تطبيق العهدة"
-	case "eshraf", "supervision":
-		return "تطبيق الإشراف"
-	case "edara", "admin", "management":
-		return "تطبيق الإدارة"
-	case "manadeeb", "delegate", "driver":
-		return "تطبيق المناديب"
-	case "dashboard":
-		return "لوحة التحكم"
-	default:
-		return appName
-	}
-}
-
 func HasAppAccess(role string, permissions []string, appName string) bool {
 	cleanApp := strings.ToLower(strings.TrimSpace(appName))
 	if cleanApp == "" {
