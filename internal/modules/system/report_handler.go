@@ -46,11 +46,6 @@ func (h *ReportHandler) GetReports(c *gin.Context) {
 	if filter.Page <= 0 {
 		filter.Page = 1
 	}
-	if filter.Limit <= 0 {
-		filter.Limit = 50
-	} else if filter.Limit > 200 {
-		filter.Limit = 200
-	}
 
 	// Strict IDOR Prevention & Field Ownership Enforcement:
 	// If caller is a field employee/driver/delegate (and NOT a supervisor/admin), bind filter to their verified identity
@@ -58,6 +53,16 @@ func (h *ReportHandler) GetReports(c *gin.Context) {
 	role := strings.ToUpper(strings.TrimSpace(c.GetString("admin_role")))
 	isSupervisorOrAdmin := role == "SUPERVISOR" || role == "ADMIN" || role == "SUPER_ADMIN" ||
 		role == "OWNER" || role == "GENERAL_MANAGER" || role == "OPERATIONS_MANAGER" || role == "ACCOUNTANT"
+
+	maxLimit := 200
+	if isSupervisorOrAdmin {
+		maxLimit = 5000
+	}
+	if filter.Limit <= 0 {
+		filter.Limit = 50
+	} else if filter.Limit > maxLimit {
+		filter.Limit = maxLimit
+	}
 	if !isSupervisorOrAdmin && (isEmp == true || role == "DRIVER" || role == "EMPLOYEE" || role == "DELEGATE") {
 		if authEmpID, exists := c.Get("employee_id"); exists {
 			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
