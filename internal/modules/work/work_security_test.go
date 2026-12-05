@@ -43,7 +43,7 @@ func TestWorkVehicleAdapter_ParameterizedOrderByBlocksSQLi(t *testing.T) {
 	payloads := []string{
 		"' OR 1=1 --",
 		"1234' THEN 0 ELSE (SELECT 1) END --",
-		`1234" OR ""="`,
+		`9999" OR ""="`,
 	}
 	for _, p := range payloads {
 		_, err := adapter.GetVehicleInfo(t.Context(), p)
