@@ -12,6 +12,7 @@ import (
 type ActiveAssignmentInfo struct {
 	EmployeeID   string
 	EmployeeName string
+	BranchName   string
 	StartedAt    time.Time
 }
 

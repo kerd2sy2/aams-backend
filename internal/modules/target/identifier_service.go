@@ -122,8 +122,15 @@ func (s *targetService) listIdentifiersWithOrders(ctx context.Context, search, s
 			if ident.Branch != "" && ident.Branch != branch {
 				continue
 			}
-			if ident.Branch == "" && len(ordersByIdent[ident.ID]) == 0 {
-				continue
+			if ident.Branch == "" {
+				// Identifiers in the shared pool have empty branch column; hide only if actively assigned to another branch.
+				codeKey := strings.ToLower(strings.TrimSpace(ident.Code))
+				nameKey := strings.ToLower(strings.TrimSpace(ident.Name))
+				if assign, ok := activeAssignments[codeKey]; ok && assign.BranchName != "" && assign.BranchName != branch {
+					continue
+				} else if assign, ok := activeAssignments[nameKey]; ok && assign.BranchName != "" && assign.BranchName != branch {
+					continue
+				}
 			}
 		}
 

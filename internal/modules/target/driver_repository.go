@@ -73,13 +73,16 @@ func (r *gormTargetRepository) GetActiveAssignments(ctx context.Context) (map[st
 		IdentifierCode string    `gorm:"column:identifier_code"`
 		EmployeeID     string    `gorm:"column:employee_id"`
 		EmployeeName   string    `gorm:"column:employee_name"`
+		BranchName     string    `gorm:"column:branch_name"`
 		StartedAt      time.Time `gorm:"column:started_at"`
 	}
 	err := r.db.WithContext(ctx).
 		Table("identifier_assignments").
-		Select("identifier_code, employee_id, employee_name, started_at").
-		Where("ended_at IS NULL").
-		Order("started_at DESC").
+		Select("identifier_assignments.identifier_code, identifier_assignments.employee_id, identifier_assignments.employee_name, COALESCE(branches.name, '') AS branch_name, identifier_assignments.started_at").
+		Joins("LEFT JOIN employees ON CAST(employees.id AS TEXT) = CAST(identifier_assignments.employee_id AS TEXT)").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("identifier_assignments.ended_at IS NULL").
+		Order("identifier_assignments.started_at DESC").
 		Scan(&rows).Error
 	if err != nil {
 		return out, err
@@ -93,6 +96,7 @@ func (r *gormTargetRepository) GetActiveAssignments(ctx context.Context) (map[st
 			out[code] = ActiveAssignmentInfo{
 				EmployeeID:   strings.TrimSpace(row.EmployeeID),
 				EmployeeName: strings.TrimSpace(row.EmployeeName),
+				BranchName:   strings.TrimSpace(row.BranchName),
 				StartedAt:    row.StartedAt,
 			}
 		}
