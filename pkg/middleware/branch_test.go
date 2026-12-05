@@ -202,4 +202,32 @@ func TestResolveBranchScope_SecurityRules(t *testing.T) {
 			t.Fatalf("branch-assigned ADMIN must only allow branchA")
 		}
 	})
+
+	// Case 9: Branch-assigned SUPERVISOR with wildcard "*" permissions MUST stay scoped to assigned branch
+	t.Run("Branch-assigned SUPERVISOR with wildcard permissions stays branch-scoped", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("admin_role", "SUPERVISOR")
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &domain.Admin{
+			ID:                    uuid.New(),
+			Role:                  "SUPERVISOR",
+			BranchID:              &branchA,
+			PermissionsConfigured: true,
+			Permissions:           `["*"]`,
+		})
+
+		scope, err := middleware.ResolveBranchScope(c)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if scope.IsGlobal {
+			t.Fatalf("branch-assigned SUPERVISOR with wildcard must NOT be global")
+		}
+		if scope.BranchID == nil || *scope.BranchID != branchA {
+			t.Fatalf("expected branchA, got %v", scope.BranchID)
+		}
+		if !scope.AllowsBranch(&branchA) || scope.AllowsBranch(&branchB) {
+			t.Fatalf("branch-assigned SUPERVISOR must only allow branchA")
+		}
+	})
 }

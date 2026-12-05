@@ -69,6 +69,9 @@ func extractRequestedBranchID(c *gin.Context) *uuid.UUID {
 }
 
 // hasCrossBranchPermission checks if the user has permission to access or switch between multiple branches.
+// Note: Wildcard "*" on a branch-assigned non-executive (e.g. a branch SUPERVISOR) grants full permissions
+// WITHIN their assigned branch, NOT cross-branch visibility. Cross-branch access requires an executive role,
+// an unassigned Admin/Accountant/Operations account, or an explicit multi-branch permission.
 func hasCrossBranchPermission(admin *domain.Admin, role string) bool {
 	if isExecutiveRole(role) {
 		return true
@@ -86,17 +89,17 @@ func hasCrossBranchPermission(admin *domain.Admin, role string) bool {
 			"custody:all_branches",
 			"custody.all_branches",
 		}
-		for _, p := range multiBranchPerms {
-			if admin.PermissionsConfigured {
-				if checkAdminPermission(admin, p) {
+		var permList []string
+		if admin.PermissionsConfigured {
+			permList = parsePermissionsList(admin.Permissions)
+		} else if admin.RoleObj != nil && admin.RoleObj.Permissions != "" {
+			permList = parsePermissionsList(admin.RoleObj.Permissions)
+		}
+		for _, rp := range permList {
+			trimmed := strings.TrimSpace(rp)
+			for _, p := range multiBranchPerms {
+				if strings.EqualFold(trimmed, p) {
 					return true
-				}
-			} else if admin.RoleObj != nil && admin.RoleObj.Permissions != "" {
-				for _, rp := range parsePermissionsList(admin.RoleObj.Permissions) {
-					trimmed := strings.TrimSpace(rp)
-					if trimmed == "*" || strings.EqualFold(trimmed, p) {
-						return true
-					}
 				}
 			}
 		}
