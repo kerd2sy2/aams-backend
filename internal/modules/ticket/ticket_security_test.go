@@ -37,8 +37,8 @@ func TestTicket_BranchScopePointerAssertionAndUploadMagic(t *testing.T) {
 	})
 	mod.RegisterRoutes(r.Group("/api/v1"))
 
-	// 1. GET /tickets returns ONLY branchA tickets (proves *uuid.UUID branch_id works)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/tickets?branch_id="+branchB.String(), nil)
+	// 1a. GET /tickets returns ONLY branchA tickets (proves *uuid.UUID branch_id works)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tickets", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -52,6 +52,14 @@ func TestTicket_BranchScopePointerAssertionAndUploadMagic(t *testing.T) {
 	}
 	if len(listResp.Data) != 1 || listResp.Data[0].ID != tA.ID {
 		t.Fatalf("expected only branchA ticket, got %+v", listResp.Data)
+	}
+
+	// 1b. GET /tickets?branch_id=branchB returns 403 for branchA supervisor
+	crossReq := httptest.NewRequest(http.MethodGet, "/api/v1/tickets?branch_id="+branchB.String(), nil)
+	crossRec := httptest.NewRecorder()
+	r.ServeHTTP(crossRec, crossReq)
+	if crossRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-branch list, got %d: %s", crossRec.Code, crossRec.Body.String())
 	}
 
 	// 2. PUT /tickets/:id on branchB ticket returns 403

@@ -50,6 +50,7 @@ type Employee struct {
 	DeviceUUID               string              `gorm:"type:varchar(100)" json:"device_uuid"`
 	Language                 string              `gorm:"type:varchar(10);default:'ar'" json:"language"`
 	MustChangePassword       bool                `gorm:"default:true" json:"must_change_password"`
+	PasswordChangedAt        *time.Time          `gorm:"column:password_changed_at" json:"-"`
 	IsWorking                bool                `gorm:"default:false" json:"is_working"`
 	IsVerified               bool                `gorm:"default:false" json:"is_verified"`
 	IsTestAccount            bool                `gorm:"default:false;index" json:"is_test_account"`

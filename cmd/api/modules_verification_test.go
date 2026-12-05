@@ -165,6 +165,7 @@ func buildVerificationRouter(t *testing.T) (*gin.Engine, *gorm.DB, *config.Confi
 	protected := r.Group("/api/v1")
 	protected.Use(middleware.AuthMiddleware(cfg.JWTSecret, adminRepo, empRepo))
 	{
+		registerProtectedSystemPerformanceRoute(protected, db, time.Now())
 		authMod.RegisterRoutes(isolatedModuleGroup(protected, "auth", 5*time.Second))
 		empMod.RegisterRoutes(isolatedModuleGroup(protected, "employee", 5*time.Second))
 		workMod.RegisterRoutes(isolatedModuleGroup(protected, "work", 5*time.Second))
@@ -263,7 +264,7 @@ func TestAllModules_InitializationAndRouting(t *testing.T) {
 			}
 
 			req, _ := http.NewRequest(tc.method, tc.url, bytes.NewBuffer(bodyBytes))
-			if tc.url != "/api/v1/settings/public" && tc.url != "/api/v1/health" && tc.url != "/api/v1/health/modules" && tc.url != "/api/v1/system/performance" {
+			if tc.url != "/api/v1/settings/public" && tc.url != "/api/v1/health" && tc.url != "/api/v1/health/modules" {
 				req.Header.Set("Authorization", "Bearer "+accessToken)
 			}
 			req.Header.Set("Content-Type", "application/json")

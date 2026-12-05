@@ -47,15 +47,20 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 		Status            string     `gorm:"column:status"`
 	}
 
+	likeOp := "LIKE"
+	if v.db != nil && v.db.Dialector != nil && v.db.Name() == "postgres" {
+		likeOp = "ILIKE"
+	}
+
 	err := v.db.WithContext(ctx).Table("vehicles").
-		Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number ILIKE ? OR plate_number ILIKE ?)", clean, clean+"%", "%"+clean+"%").
+		Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number "+likeOp+" ? OR plate_number "+likeOp+" ?)", clean, clean+"%", "%"+clean+"%").
 		Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN TRIM(plate_number) = ? THEN 0 ELSE 1 END", Vars: []interface{}{clean}}}).
 		First(&row).Error
 	if err != nil {
 		digits := extractPlateDigits(clean)
 		if len(digits) >= 3 {
 			err = v.db.WithContext(ctx).Table("vehicles").
-				Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number ILIKE ? OR plate_number ILIKE ?)", digits, digits+" %", digits+"%").
+				Where("deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number "+likeOp+" ? OR plate_number "+likeOp+" ?)", digits, digits+" %", digits+"%").
 				First(&row).Error
 		}
 		if err != nil {
