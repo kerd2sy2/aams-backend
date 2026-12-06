@@ -2,17 +2,13 @@ package custody
 
 import (
 	"context"
-	"strings"
+
+	"delivery-backend/pkg/database"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
 
 type CustodyRepository interface {
 	WithTransaction(ctx context.Context, fn func(txRepo CustodyRepository) error) error
@@ -165,7 +161,7 @@ func (r *gormCustodyRepository) FindLogs(ctx context.Context, filter CustodyLogF
 		query = query.Where("action_type = ?", filter.ActionType)
 	}
 	if filter.CreatedBy != "" {
-		searchTerm := "%" + escapeLike(filter.CreatedBy) + "%"
+		searchTerm := "%" + database.EscapeLike(filter.CreatedBy) + "%"
 		query = query.Where("admin_name LIKE ? OR admin_username LIKE ?", searchTerm, searchTerm)
 	}
 

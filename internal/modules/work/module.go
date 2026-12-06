@@ -4,17 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	
-	
-	
-	
 	"delivery-backend/pkg/middleware"
 )
 
 type Module struct {
 	Service WorkService
 	Handler *WorkHandler
-	db      *gorm.DB
 }
 
 func NewModule(db *gorm.DB, storage StorageProvider, audit ...IAuditContract) *Module {
@@ -30,7 +25,6 @@ func NewModule(db *gorm.DB, storage StorageProvider, audit ...IAuditContract) *M
 	return &Module{
 		Service: svc,
 		Handler: handler,
-		db:      db,
 	}
 }
 
@@ -51,7 +45,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/work/today-count", m.Handler.TodayCount)
 	rg.GET("/work/check-oil", m.Handler.CheckOilChange)
 	rg.GET("/work/oil-history", m.Handler.GetOilHistory)
-	rg.GET("/work/my-identifiers", m.GetMyIdentifiers)
+	rg.GET("/work/my-identifiers", m.Handler.GetMyIdentifiers)
 
 	// Supervisor shift routes (Strictly restricted to supervisor / management roles)
 	supervisorWork := rg.Group("/work/supervisor")

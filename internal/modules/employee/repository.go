@@ -5,14 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"delivery-backend/pkg/database"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
 
 type EmployeeRepository interface {
 	Create(ctx context.Context, emp *Employee) error
@@ -24,6 +21,7 @@ type EmployeeRepository interface {
 	Search(ctx context.Context, query string, branchID *uuid.UUID) ([]Employee, error)
 	GetWorkingEmployees(ctx context.Context, branchID *uuid.UUID) ([]Employee, error)
 	GetLocations(ctx context.Context, branchID *uuid.UUID) ([]EmployeeLocationDTO, error)
+	GetLocationProfilesByIDs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) ([]EmployeeLocationDTO, error)
 	UpdateLocation(ctx context.Context, id uuid.UUID, lat, lng float64, isVPN, isMock, outOfZone bool) error
 	UpdatePhone(ctx context.Context, id uuid.UUID, phone string) error
 	UpdateWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error
@@ -97,7 +95,7 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 
 	q := r.db.WithContext(ctx).Model(&Employee{})
 	if filter.Search != "" {
-		s := "%" + escapeLike(strings.ToLower(filter.Search)) + "%"
+		s := "%" + database.EscapeLike(strings.ToLower(filter.Search)) + "%"
 		q = q.Where("LOWER(name) LIKE ? OR national_id LIKE ? OR phone LIKE ? OR employee_number LIKE ? OR application_id LIKE ?", s, s, s, s, s)
 	} else {
 		// Exclude test/demo accounts from default real employee listings & counts (still reachable via direct URL or search)
@@ -200,7 +198,7 @@ func (r *gormEmployeeRepository) FindAll(ctx context.Context, filter EmployeeFil
 
 func (r *gormEmployeeRepository) Search(ctx context.Context, query string, branchID *uuid.UUID) ([]Employee, error) {
 	var emps []Employee
-	s := "%" + escapeLike(strings.ToLower(query)) + "%"
+	s := "%" + database.EscapeLike(strings.ToLower(query)) + "%"
 	q := r.db.WithContext(ctx).Where("LOWER(name) LIKE ? OR national_id LIKE ? OR phone LIKE ? OR motorcycle_number LIKE ? OR employee_number LIKE ? OR application_id LIKE ?", s, s, s, s, s, s)
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("branch_id = ?", *branchID)
@@ -284,6 +282,27 @@ func (r *gormEmployeeRepository) GetLocations(ctx context.Context, branchID *uui
 		Select("employees.id, employees.name, employees.job_role, employees.employee_number, employees.phone, employees.personal_image, employees.national_id, employees.key_number, employees.motorcycle_number, employees.application_type, employees.shift, employees.branch_id, branches.name as branch_name, employees.latitude, employees.longitude, employees.last_location_at, employees.is_working as is_shift_active, employees.is_vpn, employees.is_mock_location, employees.out_of_zone").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.deleted_at IS NULL AND employees.latitude IS NOT NULL AND employees.longitude IS NOT NULL")
+
+	if branchID != nil && *branchID != uuid.Nil {
+		q = q.Where("employees.branch_id = ?", *branchID)
+	}
+
+	err := q.Scan(&results).Error
+	return results, err
+}
+
+func (r *gormEmployeeRepository) GetLocationProfilesByIDs(ctx context.Context, ids []uuid.UUID, branchID *uuid.UUID) ([]EmployeeLocationDTO, error) {
+	results := make([]EmployeeLocationDTO, 0)
+	q := r.db.WithContext(ctx).Table("employees").
+		Select("employees.id, employees.name, employees.job_role, employees.employee_number, employees.phone, employees.personal_image, employees.national_id, employees.key_number, employees.motorcycle_number, employees.application_type, employees.shift, employees.branch_id, branches.name as branch_name, employees.is_working as is_shift_active, (SELECT MAX(ws.start_time) FROM work_sessions ws WHERE ws.employee_id = employees.id AND ws.end_time IS NULL AND ws.deleted_at IS NULL) as shift_started_at").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("employees.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
+
+	if len(ids) > 0 {
+		q = q.Where("(employees.is_working = ? OR employees.id IN ?)", true, ids)
+	} else {
+		q = q.Where("employees.is_working = ?", true)
+	}
 
 	if branchID != nil && *branchID != uuid.Nil {
 		q = q.Where("employees.branch_id = ?", *branchID)

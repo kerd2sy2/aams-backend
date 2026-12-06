@@ -1,4 +1,4 @@
-package main
+package system
 
 import (
 	"net/http"
@@ -22,7 +22,8 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-func registerAppVersionRoute(r *gin.Engine) {
+// RegisterAppVersionRoute registers the public /api/v1/app-version endpoint.
+func RegisterAppVersionRoute(r *gin.Engine) {
 	r.GET("/api/v1/app-version", func(c *gin.Context) {
 		minAndroidCode := 23
 		if raw := strings.TrimSpace(os.Getenv("MIN_ANDROID_VERSION_CODE")); raw != "" {

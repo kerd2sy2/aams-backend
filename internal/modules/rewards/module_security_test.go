@@ -51,7 +51,7 @@ func TestRewards_DeletePaidBlockedAndScratchSafe(t *testing.T) {
 	c.Set("admin_role", "ADMIN")
 	c.Set("branch_id", &branchA)
 	c.Set("admin", &domain.Admin{ID: uuid.New(), Role: "ADMIN", BranchID: &branchA})
-	mod.DeleteReward(c)
+	mod.Handler.DeleteReward(c)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when deleting PAID reward, got %d", w.Code)
 	}
@@ -62,7 +62,7 @@ func TestRewards_DeletePaidBlockedAndScratchSafe(t *testing.T) {
 	c2.Request = httptest.NewRequest(http.MethodPost, "/rewards/"+paidReward.ID.String()+"/scratch", nil)
 	c2.Params = gin.Params{{Key: "id", Value: paidReward.ID.String()}}
 	c2.Set("employee_id", empID)
-	mod.ScratchMyReward(c2)
+	mod.Handler.ScratchMyReward(c2)
 	if w2.Code != http.StatusGone {
 		t.Fatalf("expected 410 Gone when scratching PAID reward, got %d", w2.Code)
 	}

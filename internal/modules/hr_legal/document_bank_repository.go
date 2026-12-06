@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"delivery-backend/pkg/database"
+
 	"github.com/google/uuid"
 )
 
@@ -48,7 +50,7 @@ func (r *gormHRLegalRepository) FindDocuments(ctx context.Context, filter Employ
 		db = db.Where("employee_documents.status = ?", filter.Status)
 	}
 	if filter.Search != "" {
-		s := "%" + escapeLike(filter.Search) + "%"
+		s := "%" + database.EscapeLike(filter.Search) + "%"
 		like := r.likeOp()
 		db = db.Where(fmt.Sprintf("(employee_documents.title %s ? OR employee_documents.doc_number %s ?)", like, like), s, s)
 	}
@@ -112,7 +114,7 @@ func (r *gormHRLegalRepository) FindBankAccounts(ctx context.Context, filter Emp
 		db = db.Where("employee_bank_accounts.employee_id = ?", *filter.EmployeeID)
 	}
 	if filter.Search != "" {
-		s := "%" + escapeLike(filter.Search) + "%"
+		s := "%" + database.EscapeLike(filter.Search) + "%"
 		like := r.likeOp()
 		db = db.Where(fmt.Sprintf("(employee_bank_accounts.bank_name %s ? OR employee_bank_accounts.iban %s ? OR employee_bank_accounts.account_owner_name %s ?)", like, like, like), s, s, s)
 	}

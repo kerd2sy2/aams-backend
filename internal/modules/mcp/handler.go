@@ -75,6 +75,10 @@ func (h *Handler) authenticateRequest(c *gin.Context) (*AuthContext, bool) {
 		h.sendUnauthorized(c, "Invalid or expired Bearer token")
 		return nil, false
 	}
+	if claims.TokenType == "refresh" {
+		h.sendUnauthorized(c, "Refresh tokens cannot be used as Bearer tokens")
+		return nil, false
+	}
 
 	authCtx, err := ResolveAuthContext(c.Request.Context(), h.adminRepo, claims.AdminID, c.ClientIP())
 	if err != nil || authCtx == nil {

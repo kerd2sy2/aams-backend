@@ -1,6 +1,7 @@
 package work
 
 import (
+	"log"
 	"net/http"
 	"strings"
 
@@ -63,7 +64,8 @@ func (h *WorkHandler) ScanPlate(c *gin.Context) {
 
 	res, err := h.svc.ScanPlateImage(c.Request.Context(), req.Image)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Work] ScanPlate error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر قراءة لوحة المركبة"})
 		return
 	}
 
@@ -113,7 +115,8 @@ func (h *WorkHandler) TodayCount(c *gin.Context) {
 
 	count, err := h.svc.CountTodaySessions(c.Request.Context(), empID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Work] TodayCount error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل عدد ورديات اليوم"})
 		return
 	}
 

@@ -1,5 +1,5 @@
 @echo off
-cd /d "d:\aams\backend"
+cd /d "%~dp0.."
 
 echo Cleaning port 8080...
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr :8080') do taskkill /f /pid %%a 2>nul

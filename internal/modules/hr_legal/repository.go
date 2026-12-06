@@ -3,17 +3,11 @@ package hr_legal
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
 
 type HRLegalRepository interface {
 	WithTransaction(ctx context.Context, fn func(txRepo HRLegalRepository) error) error

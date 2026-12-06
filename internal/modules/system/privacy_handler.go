@@ -1,4 +1,4 @@
-package main
+package system
 
 import (
 	"net/http"
@@ -156,7 +156,8 @@ const privacyPolicyHTML = `<!DOCTYPE html>
 </html>
 `
 
-func registerPrivacyRoutes(r *gin.Engine) {
+// RegisterPrivacyRoutes registers the public HTML privacy policy endpoints.
+func RegisterPrivacyRoutes(r *gin.Engine) {
 	handler := func(c *gin.Context) {
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, privacyPolicyHTML)

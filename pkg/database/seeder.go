@@ -102,38 +102,46 @@ func seedAdmin(db *gorm.DB) {
 	var count int64
 	db.Model(&domain.Admin{}).Count(&count)
 	if count == 0 {
-		defaultAdminPassword := os.Getenv("DEFAULT_ADMIN_PASSWORD")
+		defaultAdminPassword := strings.TrimSpace(os.Getenv("DEFAULT_ADMIN_PASSWORD"))
 		mustChange := false
+		skipDefaultAdmin := false
 		if defaultAdminPassword == "" {
-			defaultAdminPassword = "Admin@2026!"
-			mustChange = true
+			if os.Getenv("GIN_MODE") == "release" {
+				log.Println("[SEED WARNING] DEFAULT_ADMIN_PASSWORD is not set in release mode; skipping default admin creation")
+				skipDefaultAdmin = true
+			} else {
+				defaultAdminPassword = "Admin@2026!"
+				mustChange = true
+			}
 		}
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(defaultAdminPassword), bcrypt.DefaultCost)
-		if err != nil {
-			log.Printf("Failed to hash default admin password: %v", err)
-			return
-		}
+		if !skipDefaultAdmin {
+			hashedPassword, err := bcrypt.GenerateFromPassword([]byte(defaultAdminPassword), bcrypt.DefaultCost)
+			if err != nil {
+				log.Printf("Failed to hash default admin password: %v", err)
+				return
+			}
 
-		// Find super admin role
-		var superRole domain.Role
-		var roleID *uuid.UUID
-		if err := db.Where("name = ?", "SUPER_ADMIN").First(&superRole).Error; err == nil {
-			roleID = &superRole.ID
-		}
+			// Find super admin role
+			var superRole domain.Role
+			var roleID *uuid.UUID
+			if err := db.Where("name = ?", "SUPER_ADMIN").First(&superRole).Error; err == nil {
+				roleID = &superRole.ID
+			}
 
-		admin := domain.Admin{
-			Email:              "hani@aams.com",
-			Username:           "hani",
-			Password:           string(hashedPassword),
-			Name:               "هاني",
-			Role:               "ADMIN",
-			RoleID:             roleID,
-			MustChangePassword: mustChange,
-		}
-		if err := db.Create(&admin).Error; err != nil {
-			log.Printf("Failed to seed admin user: %v", err)
-		} else {
-			log.Println("[SEED SUCCESS] Default admin created. Change password immediately on first login!")
+			admin := domain.Admin{
+				Email:              "hani@aams.com",
+				Username:           "hani",
+				Password:           string(hashedPassword),
+				Name:               "هاني",
+				Role:               "ADMIN",
+				RoleID:             roleID,
+				MustChangePassword: mustChange,
+			}
+			if err := db.Create(&admin).Error; err != nil {
+				log.Printf("Failed to seed admin user: %v", err)
+			} else {
+				log.Println("[SEED SUCCESS] Default admin created. Change password immediately on first login!")
+			}
 		}
 	} else {
 		// Link any unlinked ADMIN to super admin role if role_id is null

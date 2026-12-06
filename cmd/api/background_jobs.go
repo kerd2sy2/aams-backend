@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"runtime/debug"
 	"strings"
 	"time"
 
 	"delivery-backend/internal/domain"
+	"delivery-backend/internal/shared/safe"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -20,27 +20,14 @@ type operationVideoPurgeService interface {
 	PurgeExpiredVideos(ctx context.Context, uploadBaseDir string) (int, error)
 }
 
-func runSafeBackgroundTask(taskName string, fn func()) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			log.Printf("[BULKHEAD_CRON][task=%s] Recovered panic: %v\n%s", taskName, rec, string(debug.Stack()))
-		}
-	}()
-	fn()
-}
-
 func startIqamaExpirationChecker(db *gorm.DB) {
 	ticker := time.NewTicker(24 * time.Hour)
-	go func() {
-		runSafeBackgroundTask("iqama_expiration_checker", func() {
-			checkIqamaExpirations(db)
-		})
+	safe.Go(func() {
+		safe.Go(func() { checkIqamaExpirations(db) })
 		for range ticker.C {
-			runSafeBackgroundTask("iqama_expiration_checker", func() {
-				checkIqamaExpirations(db)
-			})
+			safe.Go(func() { checkIqamaExpirations(db) })
 		}
-	}()
+	})
 }
 
 func checkIqamaExpirations(db *gorm.DB) {
@@ -99,7 +86,7 @@ func seedDemoReviewer(db *gorm.DB) {
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_DEMO_REVIEWER")), "true") {
 		return
 	}
-	runSafeBackgroundTask("seed_demo_reviewer", func() {
+	safe.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -121,7 +108,7 @@ func seedDemoReviewer(db *gorm.DB) {
 				Shift:            "morning",
 			}
 			if createErr := db.WithContext(ctx).Create(&demoEmployee).Error; createErr == nil {
-				log.Println("[Seed] Created Google Play Demo Reviewer account (NationalID: 1234596 / Pass: 1234)")
+				log.Println("[Seed] Created Google Play Demo Reviewer account")
 			}
 		} else {
 			_ = db.WithContext(ctx).Model(&emp).Update("name", "تست جوجل").Error
@@ -131,9 +118,9 @@ func seedDemoReviewer(db *gorm.DB) {
 
 func startOperationVideoCleanupWorker(svc operationVideoPurgeService, uploadDir string) {
 	ticker := time.NewTicker(24 * time.Hour)
-	go func() {
+	safe.Go(func() {
 		runPurge := func() {
-			runSafeBackgroundTask("operation_video_purge", func() {
+			safe.Go(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				defer cancel()
 				if purged, err := svc.PurgeExpiredVideos(ctx, uploadDir); err != nil {
@@ -148,7 +135,7 @@ func startOperationVideoCleanupWorker(svc operationVideoPurgeService, uploadDir 
 		for range ticker.C {
 			runPurge()
 		}
-	}()
+	})
 }
 
 // startNotificationArchiver moves notifications older than 40 days from the hot
@@ -158,10 +145,10 @@ func startNotificationArchiver(db *gorm.DB) {
 	if db == nil || db.Name() != "postgres" {
 		return
 	}
-	go func() {
+	safe.Go(func() {
 		time.Sleep(10 * time.Second)
 		runArchive := func() {
-			runSafeBackgroundTask("notification_archiver_40d", func() {
+			safe.Go(func() {
 				archiveOldNotifications(db, 40)
 			})
 		}
@@ -171,7 +158,7 @@ func startNotificationArchiver(db *gorm.DB) {
 		for range ticker.C {
 			runArchive()
 		}
-	}()
+	})
 }
 
 func archiveOldNotifications(db *gorm.DB, retentionDays int) {

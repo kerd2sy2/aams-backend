@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strings"
@@ -237,7 +238,8 @@ func (h *HRLegalHandler) GetMyAdvances(c *gin.Context) {
 	}
 	resp, err := h.svc.GetMyAdvances(c.Request.Context(), empID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[HRLegal] GetMyAdvances error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل طلبات السلف"})
 		return
 	}
 	c.JSON(http.StatusOK, resp)

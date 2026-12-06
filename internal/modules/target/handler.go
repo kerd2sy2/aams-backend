@@ -2,6 +2,7 @@ package target
 
 import (
 	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -91,7 +92,7 @@ func (h *TargetHandler) PreviewExcelImport(c *gin.Context) {
 func (h *TargetHandler) ConfirmExcelImport(c *gin.Context) {
 	var req ConfirmImportRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الطلب غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الطلب غير صالحة"})
 		return
 	}
 
@@ -121,7 +122,8 @@ func (h *TargetHandler) GetDashboardSummary(c *gin.Context) {
 	}
 	summary, err := h.targetService.GetDashboardSummary(c.Request.Context(), month, branch)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] GetDashboardSummary error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل ملخص لوحة التارچت"})
 		return
 	}
 	c.JSON(http.StatusOK, summary)
@@ -138,7 +140,8 @@ func (h *TargetHandler) ListDrivers(c *gin.Context) {
 
 	list, err := h.targetService.ListDrivers(c.Request.Context(), search, month, branch)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ListDrivers error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل قائمة المناديب"})
 		return
 	}
 	c.JSON(http.StatusOK, list)
@@ -155,7 +158,8 @@ func (h *TargetHandler) ListAlerts(c *gin.Context) {
 
 	list, err := h.targetService.ListAlerts(c.Request.Context(), date, unresolved, branch)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ListAlerts error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل قائمة التنبيهات"})
 		return
 	}
 	c.JSON(http.StatusOK, list)
@@ -187,7 +191,8 @@ func (h *TargetHandler) ResolveAlert(c *gin.Context) {
 	}
 
 	if err := h.targetService.ResolveAlert(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ResolveAlert error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تسوية التنبيه"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم تسوية التنبيه بنجاح"})
@@ -201,7 +206,8 @@ func (h *TargetHandler) ResolveAllAlerts(c *gin.Context) {
 	}
 	date := c.Query("date")
 	if err := h.targetService.ResolveAllAlerts(c.Request.Context(), branch, date); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ResolveAllAlerts error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تسوية التنبيهات"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم تسوية جميع التنبيهات بنجاح"})
@@ -211,7 +217,8 @@ func (h *TargetHandler) ResolveAllAlerts(c *gin.Context) {
 func (h *TargetHandler) GetTargetSettings(c *gin.Context) {
 	settings, err := h.targetService.GetTargetSettings(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] GetTargetSettings error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل إعدادات التارچت"})
 		return
 	}
 	c.JSON(http.StatusOK, settings)
@@ -229,7 +236,8 @@ func (h *TargetHandler) UpdateTargetSettings(c *gin.Context) {
 	}
 
 	if err := h.targetService.UpdateTargetSettings(c.Request.Context(), body.DefaultMonthlyTarget, body.DefaultDailyTarget); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] UpdateTargetSettings error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحديث إعدادات التارچت"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم تحديث إعدادات التارچت بنجاح"})
@@ -237,9 +245,20 @@ func (h *TargetHandler) UpdateTargetSettings(c *gin.Context) {
 
 // ListImportBatches returns recent imported batches (daily sheets)
 func (h *TargetHandler) ListImportBatches(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بعرض دفعات استيراد الفروع الأخرى"})
+		return
+	}
+
 	batches, err := h.targetService.ListImportBatches(c.Request.Context(), 50)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ListImportBatches error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل سجل دفعات الاستيراد"})
 		return
 	}
 	c.JSON(http.StatusOK, batches)
@@ -247,6 +266,16 @@ func (h *TargetHandler) ListImportBatches(c *gin.Context) {
 
 // DeleteImportBatch deletes a specific batch and its associated daily orders
 func (h *TargetHandler) DeleteImportBatch(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بحذف بيانات الفروع الأخرى"})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -255,7 +284,8 @@ func (h *TargetHandler) DeleteImportBatch(c *gin.Context) {
 	}
 
 	if err := h.targetService.DeleteImportBatch(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف الشيت: " + err.Error()})
+		log.Printf("[Target] DeleteImportBatch error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف الشيت"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم حذف تقرير الشيت وجميع طلباته المرتبطة بنجاح"})
@@ -263,6 +293,16 @@ func (h *TargetHandler) DeleteImportBatch(c *gin.Context) {
 
 // DeleteSheetByDate deletes all imported orders and batches for a specific order date
 func (h *TargetHandler) DeleteSheetByDate(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بحذف بيانات الفروع الأخرى"})
+		return
+	}
+
 	orderDate := strings.TrimSpace(c.Param("orderDate"))
 	if orderDate == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "تاريخ الشيت مطلوب"})
@@ -270,7 +310,8 @@ func (h *TargetHandler) DeleteSheetByDate(c *gin.Context) {
 	}
 
 	if err := h.targetService.DeleteSheetByDate(c.Request.Context(), orderDate); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف شيت التاريخ: " + err.Error()})
+		log.Printf("[Target] DeleteSheetByDate error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف شيت التاريخ"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم حذف شيت وجميع طلبات تاريخ " + orderDate + " بنجاح"})

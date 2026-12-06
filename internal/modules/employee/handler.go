@@ -248,18 +248,19 @@ func (h *EmployeeHandler) Update(c *gin.Context) {
 
 	// Block privilege/role/permission mass-assignment by non-executive callers
 	if !isExecutiveScopeRole(scope.Role) {
+		clearRoleChanged := req.ClearRole && existingEmp.RoleID != nil
 		roleIDChanged := req.RoleID != nil && (existingEmp.RoleID == nil || *req.RoleID != *existingEmp.RoleID)
 		roleNameChanged := strings.TrimSpace(req.RoleName) != "" && !strings.EqualFold(strings.TrimSpace(req.RoleName), strings.TrimSpace(existingEmp.RoleName))
 		jobRoleChanged := strings.TrimSpace(req.JobRole) != "" && !strings.EqualFold(strings.TrimSpace(req.JobRole), strings.TrimSpace(existingEmp.JobRole)) && !isAllowedDriverJobRole(req.JobRole)
 		permsChanged := hasNonEmptyPermissions(string(req.Permissions)) && strings.TrimSpace(string(req.Permissions)) != strings.TrimSpace(existingEmp.Permissions)
-		if req.ClearRole || roleIDChanged || roleNameChanged || jobRoleChanged || permsChanged {
+		if clearRoleChanged || roleIDChanged || roleNameChanged || jobRoleChanged || permsChanged {
 			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بتعديل الأدوار أو الصلاحيات"})
 			return
 		}
 	}
 
 	if !scope.IsGlobal {
-		if req.ClearBranch {
+		if req.ClearBranch && existingEmp.BranchID != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بإزالة فرع الموظف"})
 			return
 		}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"delivery-backend/pkg/database"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -140,7 +142,7 @@ func (r *gormHRLegalRepository) FindViolations(ctx context.Context, filter Traff
 		}
 	}
 	if filter.Search != "" {
-		s := "%" + escapeLike(filter.Search) + "%"
+		s := "%" + database.EscapeLike(filter.Search) + "%"
 		like := r.likeOp()
 		db = db.Where(fmt.Sprintf("traffic_violations.violation_number %s ? OR traffic_violations.vehicle_plate %s ? OR traffic_violations.reason %s ?", like, like, like), s, s, s)
 	}
@@ -298,7 +300,7 @@ func (r *gormHRLegalRepository) FindFuelLogs(ctx context.Context, filter FuelLog
 		}
 	}
 	if filter.Search != "" {
-		s := "%" + escapeLike(filter.Search) + "%"
+		s := "%" + database.EscapeLike(filter.Search) + "%"
 		like := r.likeOp()
 		db = db.Where(fmt.Sprintf("station_name %s ? OR vehicle_plate %s ?", like, like), s, s)
 	}

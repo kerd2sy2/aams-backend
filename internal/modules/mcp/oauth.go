@@ -319,7 +319,7 @@ func (h *Handler) exchangeRefreshToken(c *gin.Context, refreshToken string) {
 	}
 
 	claims, err := jwt.ValidateToken(refreshToken, mcpRefreshSecret(h.cfg.JWTRefreshSecret))
-	if err != nil {
+	if err != nil || claims.TokenType != "refresh" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant"})
 		return
 	}

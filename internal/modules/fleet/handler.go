@@ -26,7 +26,7 @@ func NewVehicleHandler(vehicleService VehicleService, auditService IAuditContrac
 func (h *VehicleHandler) Create(c *gin.Context) {
 	var req CreateVehicleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات المركبة غير صالحة"})
 		return
 	}
 

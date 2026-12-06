@@ -154,7 +154,7 @@ func buildVerificationRouter(t *testing.T) (*gin.Engine, *gorm.DB, *config.Confi
 
 	r := gin.New()
 	configureStaticUploads(r)
-	registerCoreHealthRoutes(r, db, time.Now())
+	system.RegisterCoreHealthRoutes(r, db, time.Now())
 
 	// Public routes
 	authMod.RegisterPublicRoutes(r)
@@ -165,7 +165,7 @@ func buildVerificationRouter(t *testing.T) (*gin.Engine, *gorm.DB, *config.Confi
 	protected := r.Group("/api/v1")
 	protected.Use(middleware.AuthMiddleware(cfg.JWTSecret, adminRepo, empRepo))
 	{
-		registerProtectedSystemPerformanceRoute(protected, db, time.Now())
+		system.RegisterProtectedSystemPerformanceRoute(protected, db, time.Now())
 		authMod.RegisterRoutes(isolatedModuleGroup(protected, "auth", 5*time.Second))
 		empMod.RegisterRoutes(isolatedModuleGroup(protected, "employee", 5*time.Second))
 		workMod.RegisterRoutes(isolatedModuleGroup(protected, "work", 5*time.Second))

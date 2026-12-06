@@ -6,15 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"delivery-backend/pkg/database"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
 
 type InventoryRepository interface {
 	CreateItem(ctx context.Context, item *InventoryItem) error
@@ -218,7 +215,7 @@ func (r *gormInventoryRepository) HasRecentOilDispense(ctx context.Context, plat
 	like := r.likeOp()
 	err := r.db.WithContext(ctx).
 		Model(&InventoryTransaction{}).
-		Where("type = ? AND created_at >= ? AND notes "+like+" ?", "out", cutoff, "%"+escapeLike(clean)+"%").
+		Where("type = ? AND created_at >= ? AND notes "+like+" ?", "out", cutoff, "%"+database.EscapeLike(clean)+"%").
 		Count(&count).Error
 	return count > 0, err
 }

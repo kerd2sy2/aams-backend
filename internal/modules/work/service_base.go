@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ type WorkService interface {
 	SupervisorStartShift(ctx context.Context, req SupervisorStartShiftRequest, supervisorID uuid.UUID, supervisorName, supervisorRole string, supervisorBranchID *uuid.UUID) (*WorkSession, error)
 	SupervisorEndShift(ctx context.Context, req SupervisorEndShiftRequest, supervisorID uuid.UUID, supervisorName, supervisorRole string, supervisorBranchID *uuid.UUID) (*WorkSession, error)
 	SaveManualEntries(ctx context.Context, req ManualWorkEntryRequest, reviewerID *uuid.UUID, reviewerName string) ([]WorkSession, error)
+	GetMyIdentifiers(ctx context.Context, empID uuid.UUID) ([]MyIdentifierDTO, error)
 }
 
 type workService struct {
@@ -131,4 +133,69 @@ func normalizeOdometerByBrand(km float64, brand string) float64 {
 		return math.Floor(km / 10)
 	}
 	return km
+}
+
+func (s *workService) GetMyIdentifiers(ctx context.Context, empID uuid.UUID) ([]MyIdentifierDTO, error) {
+	if empID == uuid.Nil {
+		return []MyIdentifierDTO{}, nil
+	}
+
+	assignedApps, applicationID, err := s.repo.FindEmployeeAssignedApps(ctx, empID)
+	if err != nil {
+		return []MyIdentifierDTO{}, nil
+	}
+
+	codeSet := make(map[string]struct{})
+	addCode := func(raw string) {
+		clean := strings.TrimSpace(raw)
+		if clean != "" {
+			codeSet[clean] = struct{}{}
+		}
+	}
+
+	rawAssigned := strings.TrimSpace(assignedApps)
+	if strings.HasPrefix(rawAssigned, "{") {
+		var obj map[string]interface{}
+		if err := json.Unmarshal([]byte(rawAssigned), &obj); err == nil {
+			for _, v := range obj {
+				switch val := v.(type) {
+				case string:
+					addCode(val)
+				case map[string]interface{}:
+					if str, ok := val["app_id"].(string); ok {
+						addCode(str)
+					} else if str, ok := val["id"].(string); ok {
+						addCode(str)
+					}
+				}
+			}
+		}
+	} else if strings.HasPrefix(rawAssigned, "[") {
+		var arr []map[string]interface{}
+		if err := json.Unmarshal([]byte(rawAssigned), &arr); err == nil {
+			for _, item := range arr {
+				if str, ok := item["app_id"].(string); ok {
+					addCode(str)
+				} else if str, ok := item["id"].(string); ok {
+					addCode(str)
+				}
+			}
+		}
+	}
+	addCode(applicationID)
+
+	if len(codeSet) == 0 {
+		return []MyIdentifierDTO{}, nil
+	}
+
+	codes := make([]string, 0, len(codeSet))
+	for code := range codeSet {
+		codes = append(codes, code)
+	}
+
+	rows, err := s.repo.FindIdentifiersByCodes(ctx, codes)
+	if err != nil || rows == nil {
+		return []MyIdentifierDTO{}, nil
+	}
+	return rows, nil
 }

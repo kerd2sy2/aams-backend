@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -23,7 +24,10 @@ type EmployeeService interface {
 	Search(ctx context.Context, query string, branchID *uuid.UUID) ([]Employee, error)
 	GetWorkingEmployees(ctx context.Context, branchID *uuid.UUID) ([]Employee, error)
 	GetLocations(ctx context.Context, branchID *uuid.UUID) ([]EmployeeLocationDTO, error)
+	GetGatherings(ctx context.Context, branchID *uuid.UUID) ([]GatheringZoneDTO, error)
+	GetEmployeeRoute(ctx context.Context, empID uuid.UUID, sessionID string) (*ShiftRouteResponse, error)
 	UpdateLocation(ctx context.Context, id uuid.UUID, req UpdateLocationRequest) error
+	AppendLocationBatch(ctx context.Context, id uuid.UUID, req BatchLocationRequest) (float64, int, error)
 	SetPhone(ctx context.Context, id uuid.UUID, phone string) error
 	SetWorkStatus(ctx context.Context, id uuid.UUID, workStatus string) error
 	SetLocalizedName(ctx context.Context, id uuid.UUID, lang, name string) (string, error)
@@ -37,12 +41,18 @@ type EmployeeService interface {
 }
 
 type employeeService struct {
-	repo      EmployeeRepository
-	adminRepo sharedRepo.AdminRepository
+	repo       EmployeeRepository
+	adminRepo  sharedRepo.AdminRepository
+	locStore   LiveLocationStore
+	routeStore ShiftRouteStore
 }
 
 func NewEmployeeService(repo EmployeeRepository, adminRepo ...sharedRepo.AdminRepository) EmployeeService {
-	svc := &employeeService{repo: repo}
+	svc := &employeeService{
+		repo:       repo,
+		locStore:   NewLiveLocationStoreFromEnv(),
+		routeStore: NewShiftRouteStoreFromEnv(),
+	}
 	if len(adminRepo) > 0 {
 		svc.adminRepo = adminRepo[0]
 	}
@@ -313,7 +323,43 @@ func (s *employeeService) GetWorkingEmployees(ctx context.Context, branchID *uui
 }
 
 func (s *employeeService) GetLocations(ctx context.Context, branchID *uuid.UUID) ([]EmployeeLocationDTO, error) {
-	return s.repo.GetLocations(ctx, branchID)
+	locByID := make(map[string]LiveLocationDoc)
+	ids := make([]uuid.UUID, 0)
+
+	if s.locStore != nil {
+		docs, err := s.locStore.ListActive(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range docs {
+			uid, parseErr := uuid.Parse(d.EmployeeID)
+			if parseErr != nil {
+				continue
+			}
+			locByID[uid.String()] = d
+			ids = append(ids, uid)
+		}
+	}
+
+	profiles, err := s.repo.GetLocationProfilesByIDs(ctx, ids, branchID)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range profiles {
+		if loc, ok := locByID[profiles[i].ID]; ok {
+			lat := loc.Latitude
+			lng := loc.Longitude
+			ts := loc.UpdatedAt.UTC().Format(time.RFC3339)
+			profiles[i].Latitude = &lat
+			profiles[i].Longitude = &lng
+			profiles[i].LastLocationAt = &ts
+			profiles[i].IsVPN = loc.IsVPN
+			profiles[i].IsMockLocation = loc.IsMockLocation
+			profiles[i].OutOfZone = loc.OutOfZone
+		}
+	}
+	return profiles, nil
 }
 
 func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req UpdateLocationRequest) error {
@@ -331,7 +377,106 @@ func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req 
 	if req.IsMockLocation != nil {
 		isMock = *req.IsMockLocation
 	}
-	return s.repo.UpdateLocation(ctx, id, req.Latitude, req.Longitude, isVPN, isMock, false)
+	if err := s.locStore.Upsert(ctx, LiveLocationDoc{
+		EmployeeID:     id.String(),
+		Latitude:       req.Latitude,
+		Longitude:      req.Longitude,
+		Speed:          req.Speed,
+		Heading:        req.Heading,
+		IsVPN:          isVPN,
+		IsMockLocation: isMock,
+		OutOfZone:      false,
+		UpdatedAt:      time.Now().UTC(),
+	}); err != nil {
+		return err
+	}
+	if s.routeStore != nil {
+		routeKey := fmt.Sprintf("%s:%s", id.String(), time.Now().UTC().Format("2006-01-02"))
+		_, _, _ = s.routeStore.AppendPoints(ctx, routeKey, id.String(), "", []RoutePoint{{
+			Lat:    req.Latitude,
+			Lng:    req.Longitude,
+			TS:     time.Now().Unix(),
+			Speed:  req.Speed,
+			IsMock: isMock,
+		}})
+	}
+	return nil
+}
+
+func (s *employeeService) AppendLocationBatch(ctx context.Context, id uuid.UUID, req BatchLocationRequest) (float64, int, error) {
+	if len(req.Points) == 0 {
+		return 0, 0, errors.New("نقاط الموقع مطلوبة")
+	}
+	if len(req.Points) > 150 {
+		req.Points = req.Points[len(req.Points)-150:]
+	}
+	routeKey := strings.TrimSpace(req.SessionID)
+	if routeKey == "" {
+		routeKey = fmt.Sprintf("%s:%s", id.String(), time.Now().UTC().Format("2006-01-02"))
+	}
+
+	distKm, accepted, err := s.routeStore.AppendPoints(ctx, routeKey, id.String(), strings.TrimSpace(req.SessionID), req.Points)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	// Always update latest live pin in NoSQL live store
+	last := req.Points[len(req.Points)-1]
+	if !math.IsNaN(last.Lat) && !math.IsNaN(last.Lng) && last.Lat >= -90 && last.Lat <= 90 && last.Lng >= -180 && last.Lng <= 180 && !(last.Lat == 0 && last.Lng == 0) {
+		ts := time.Now().UTC()
+		if last.TS > 0 {
+			ts = time.Unix(last.TS, 0).UTC()
+		}
+		_ = s.locStore.Upsert(ctx, LiveLocationDoc{
+			EmployeeID:     id.String(),
+			Latitude:       last.Lat,
+			Longitude:      last.Lng,
+			Speed:          last.Speed,
+			IsMockLocation: last.IsMock,
+			UpdatedAt:      ts,
+		})
+	}
+	return distKm, accepted, nil
+}
+
+func (s *employeeService) GetGatherings(ctx context.Context, branchID *uuid.UUID) ([]GatheringZoneDTO, error) {
+	locations, err := s.GetLocations(ctx, branchID)
+	if err != nil {
+		return nil, err
+	}
+	return DetectGatherings(locations), nil
+}
+
+func (s *employeeService) GetEmployeeRoute(ctx context.Context, empID uuid.UUID, sessionID string) (*ShiftRouteResponse, error) {
+	if s.routeStore == nil {
+		return &ShiftRouteResponse{EmployeeID: empID.String(), SessionID: sessionID, Points: []RoutePoint{}}, nil
+	}
+	var doc *ShiftRouteDoc
+	var err error
+	if strings.TrimSpace(sessionID) != "" {
+		doc, err = s.routeStore.GetRoute(ctx, strings.TrimSpace(sessionID))
+	}
+	if doc == nil {
+		doc, err = s.routeStore.GetLatestForEmployee(ctx, empID.String())
+	}
+	if err != nil || doc == nil {
+		return &ShiftRouteResponse{EmployeeID: empID.String(), SessionID: sessionID, Points: []RoutePoint{}}, nil
+	}
+	resp := &ShiftRouteResponse{
+		EmployeeID:      doc.EmployeeID,
+		SessionID:       doc.SessionID,
+		DistanceKm:      doc.DistanceKm,
+		PointsCount:     len(doc.Points),
+		EncodedPolyline: EncodePolyline(doc.Points),
+		Points:          doc.Points,
+	}
+	if len(doc.Points) > 0 {
+		firstTS := doc.Points[0].TS
+		lastTS := doc.Points[len(doc.Points)-1].TS
+		resp.StartedAt = &firstTS
+		resp.LastPointAt = &lastTS
+	}
+	return resp, nil
 }
 
 func (s *employeeService) SetPhone(ctx context.Context, id uuid.UUID, phone string) error {

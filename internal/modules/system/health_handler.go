@@ -1,4 +1,4 @@
-package main
+package system
 
 import (
 	"fmt"
@@ -14,7 +14,8 @@ import (
 	"delivery-backend/pkg/middleware"
 )
 
-func registerCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.Time) {
+// RegisterCoreHealthRoutes registers the public root and health check endpoints.
+func RegisterCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.Time) {
 	r.GET("/", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"status":  "online",
@@ -59,7 +60,8 @@ func registerCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.T
 	})
 }
 
-func registerProtectedSystemPerformanceRoute(rg *gin.RouterGroup, db *gorm.DB, serverStartTime time.Time) {
+// RegisterProtectedSystemPerformanceRoute registers the authenticated server performance metrics endpoint.
+func RegisterProtectedSystemPerformanceRoute(rg *gin.RouterGroup, db *gorm.DB, serverStartTime time.Time) {
 	// Server performance & health metrics endpoint (restricted to Admin/Executive roles)
 	rg.GET("/system/performance", middleware.RequireRoles("SUPER_ADMIN", "ADMIN", "OWNER", "GENERAL_MANAGER"), func(c *gin.Context) {
 		var mem runtime.MemStats

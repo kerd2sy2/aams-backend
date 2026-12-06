@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"delivery-backend/pkg/database"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -34,7 +36,7 @@ func (r *gormInventoryRepository) FindPurchaseInvoices(ctx context.Context, bran
 		query = query.Where("branch_id = ?", *branchID)
 	}
 	if search != "" {
-		s := "%" + escapeLike(search) + "%"
+		s := "%" + database.EscapeLike(search) + "%"
 		like := r.likeOp()
 		query = query.Where("invoice_number "+like+" ? OR supplier_name "+like+" ? OR notes "+like+" ?", s, s, s)
 	}
@@ -109,7 +111,7 @@ func (r *gormInventoryRepository) UpdateVehicleOilKM(ctx context.Context, plateN
 	}
 	like := r.likeOp()
 	cond1 := "deleted_at IS NULL AND (TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?)"
-	esc := escapeLike(clean)
+	esc := database.EscapeLike(clean)
 	q1 := r.db.WithContext(ctx).Table("vehicles").Where(cond1, clean, esc+"%", "%"+esc+"%")
 	if branchID != nil && *branchID != uuid.Nil {
 		q1 = q1.Where("branch_id = ?", *branchID)
@@ -139,7 +141,7 @@ func (r *gormInventoryRepository) FindVehicleByPlateOrID(ctx context.Context, id
 	if id != nil && *id != uuid.Nil {
 		query = query.Where("id = ?", *id)
 	} else if clean != "" {
-		esc := escapeLike(clean)
+		esc := database.EscapeLike(clean)
 		cond := "TRIM(plate_number) = ? OR plate_number " + like + " ? OR plate_number " + like + " ?"
 		query = query.Where(cond, clean, esc+"%", "%"+esc+"%")
 	} else {

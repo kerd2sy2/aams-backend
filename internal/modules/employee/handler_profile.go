@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -237,13 +236,8 @@ func (h *EmployeeHandler) SetMyLocation(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "تم تحديث الموقع بنجاح"})
 }
 
-// SetMyLocationBatch is a dormant high-throughput GPS batch endpoint.
-// While GPS_INGEST_ENABLED != "true" (default), it returns 204 No Content immediately with zero DB/cache overhead.
+// SetMyLocationBatch ingests batched GPS route points directly into NoSQL (zero PostgreSQL writes).
 func (h *EmployeeHandler) SetMyLocationBatch(c *gin.Context) {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("GPS_INGEST_ENABLED")), "true") {
-		c.Status(http.StatusNoContent)
-		return
-	}
 	empIDVal, exists := c.Get("employee_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "غير مصرح"})
@@ -251,31 +245,74 @@ func (h *EmployeeHandler) SetMyLocationBatch(c *gin.Context) {
 	}
 	empID, _ := empIDVal.(uuid.UUID)
 
-	var req struct {
-		Points []struct {
-			Lat float64 `json:"lat"`
-			Lng float64 `json:"lng"`
-			TS  int64   `json:"ts"`
-		} `json:"points"`
-	}
+	var req BatchLocationRequest
 	if err := c.ShouldBindJSON(&req); err != nil || len(req.Points) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "نقاط الموقع مطلوبة"})
 		return
 	}
-	if len(req.Points) > 100 {
-		req.Points = req.Points[len(req.Points)-100:]
-	}
-	last := req.Points[len(req.Points)-1]
-	if math.IsNaN(last.Lat) || math.IsNaN(last.Lng) || last.Lat < -90 || last.Lat > 90 || last.Lng < -180 || last.Lng > 180 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "إحداثيات غير صالحة"})
+	distKm, accepted, err := h.svc.AppendLocationBatch(c.Request.Context(), empID, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "تعذر حفظ نقاط خط السير"})
 		return
 	}
-	ts := last.TS
-	if ts <= 0 {
-		ts = time.Now().Unix()
+	if last := req.Points[len(req.Points)-1]; !math.IsNaN(last.Lat) && !math.IsNaN(last.Lng) {
+		ts := last.TS
+		if ts <= 0 {
+			ts = time.Now().Unix()
+		}
+		_ = cache.Default().SetLocation(c.Request.Context(), empID.String(), last.Lat, last.Lng, ts, 30*time.Minute)
 	}
-	_ = cache.Default().SetLocation(c.Request.Context(), empID.String(), last.Lat, last.Lng, ts, 30*time.Minute)
-	c.Status(http.StatusNoContent)
+	c.JSON(http.StatusOK, gin.H{
+		"gps_distance_km": distKm,
+		"accepted_points": accepted,
+	})
+}
+
+func (h *EmployeeHandler) GetGatherings(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	var branchFilter *uuid.UUID
+	if !scope.IsGlobal || scope.BranchID != nil {
+		branchFilter = scope.BranchID
+	}
+	zones, err := h.svc.GetGatherings(c.Request.Context(), branchFilter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في تحليل التجمعات"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": zones})
+}
+
+func (h *EmployeeHandler) GetEmployeeRoute(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الموظف غير صالح"})
+		return
+	}
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	emp, err := h.svc.FindByID(c.Request.Context(), id)
+	if err != nil || emp == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "الموظف غير موجود"})
+		return
+	}
+	if !scope.AllowsBranch(emp.BranchID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بعرض خط سير موظف في فرع آخر"})
+		return
+	}
+	sessionID := strings.TrimSpace(c.Query("session_id"))
+	route, err := h.svc.GetEmployeeRoute(c.Request.Context(), id, sessionID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في جلب خط السير"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": route})
 }
 
 func (h *EmployeeHandler) GetLocations(c *gin.Context) {

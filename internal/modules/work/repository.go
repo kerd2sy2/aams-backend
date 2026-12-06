@@ -24,6 +24,8 @@ type WorkRepository interface {
 	SoftDeleteByIDsWithCount(ctx context.Context, ids []uuid.UUID) (int64, error)
 	CountTodaySessions(ctx context.Context, empID uuid.UUID) (int64, error)
 	GetActiveSessions(ctx context.Context, branchID *uuid.UUID) ([]WorkSession, error)
+	FindEmployeeAssignedApps(ctx context.Context, empID uuid.UUID) (assignedApps string, applicationID string, err error)
+	FindIdentifiersByCodes(ctx context.Context, codes []string) ([]MyIdentifierDTO, error)
 	ExecInTx(ctx context.Context, fn func(txRepo WorkRepository) error) error
 }
 
@@ -150,4 +152,36 @@ func (r *gormWorkRepository) GetActiveSessions(ctx context.Context, branchID *uu
 	}
 	err := q.Find(&sessions).Error
 	return sessions, err
+}
+
+func (r *gormWorkRepository) FindEmployeeAssignedApps(ctx context.Context, empID uuid.UUID) (string, string, error) {
+	if r.db == nil {
+		return "", "", nil
+	}
+	var emp struct {
+		AssignedApps  string `gorm:"column:assigned_apps"`
+		ApplicationID string `gorm:"column:application_id"`
+	}
+	err := r.db.WithContext(ctx).
+		Table("employees").
+		Select("assigned_apps, application_id").
+		Where("id = ?", empID.String()).
+		Scan(&emp).Error
+	return emp.AssignedApps, emp.ApplicationID, err
+}
+
+func (r *gormWorkRepository) FindIdentifiersByCodes(ctx context.Context, codes []string) ([]MyIdentifierDTO, error) {
+	if r.db == nil || len(codes) == 0 {
+		return []MyIdentifierDTO{}, nil
+	}
+	var rows []MyIdentifierDTO
+	err := r.db.WithContext(ctx).
+		Table("identifiers").
+		Select("code, name, app_name, image_url").
+		Where("deleted_at IS NULL AND (code IN ? OR name IN ?)", codes, codes).
+		Find(&rows).Error
+	if rows == nil {
+		rows = []MyIdentifierDTO{}
+	}
+	return rows, err
 }

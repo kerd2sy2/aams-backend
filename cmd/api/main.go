@@ -150,9 +150,9 @@ func main() {
 	configureStaticUploads(r, driveMediaSvc)
 
 	serverStartTime := time.Now()
-	registerPrivacyRoutes(r)
-	registerCoreHealthRoutes(r, db, serverStartTime)
-	registerAppVersionRoute(r)
+	system.RegisterPrivacyRoutes(r)
+	system.RegisterCoreHealthRoutes(r, db, serverStartTime)
+	system.RegisterAppVersionRoute(r)
 
 	// 1. Unauthenticated Public Routes (Bulkhead Protected)
 	authModule.RegisterPublicRoutes(r)
@@ -164,7 +164,7 @@ func main() {
 	protected := r.Group("/api/v1")
 	protected.Use(middleware.AuthMiddleware(cfg.JWTSecret, adminRepo, empRepo))
 	{
-		registerProtectedSystemPerformanceRoute(protected, db, serverStartTime)
+		system.RegisterProtectedSystemPerformanceRoute(protected, db, serverStartTime)
 		authModule.RegisterRoutes(isolatedModuleGroup(protected, "auth", 15*time.Second))
 		employeeModule.RegisterRoutes(isolatedModuleGroup(protected, "employee", 25*time.Second))
 		workModule.RegisterRoutes(isolatedModuleGroup(protected, "work", 45*time.Second))

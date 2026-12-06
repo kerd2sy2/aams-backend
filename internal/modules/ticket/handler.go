@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,7 +49,7 @@ func (h *SupportTicketHandler) Create(c *gin.Context) {
 
 	var req CreateSupportTicketRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -196,7 +197,7 @@ func (h *SupportTicketHandler) Update(c *gin.Context) {
 
 	var req UpdateSupportTicketRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
 		return
 	}
 
@@ -279,7 +280,8 @@ func (h *SupportTicketHandler) GetAll(c *gin.Context) {
 
 	list, total, err := h.ticketService.GetAll(c.Request.Context(), filter, branchID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Ticket] GetAll error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل التذاكر"})
 		return
 	}
 

@@ -154,6 +154,7 @@ type EmployeeLocationDTO struct {
 	Longitude          *float64 `json:"longitude"`
 	LastLocationAt     *string  `json:"last_location_at"`
 	IsShiftActive      bool     `json:"is_shift_active"`
+	ShiftStartedAt     *string  `json:"shift_started_at,omitempty"`
 	ActiveSessionID    *string  `json:"active_session_id"`
 	IsVPN              bool     `json:"is_vpn"`
 	IsMockLocation     bool     `json:"is_mock_location"`

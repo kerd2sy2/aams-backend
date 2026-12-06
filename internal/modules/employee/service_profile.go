@@ -149,7 +149,7 @@ func (s *employeeService) UpdateMyProfile(ctx context.Context, id uuid.UUID, req
 						}
 					}
 					if !isSaudiIDMatch(ownID, cardID) {
-						log.Printf("[IqamaOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, ownID, cardID, ocr.Engine)
+						log.Printf("[IqamaOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, maskIDForLog(ownID), maskIDForLog(cardID), ocr.Engine)
 						return nil, errors.New("هذه الإقامة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك")
 					}
 				}
@@ -203,7 +203,7 @@ func (s *employeeService) UpdateMyProfile(ctx context.Context, id uuid.UUID, req
 				ownID := extractASCIIOnlyDigits(emp.NationalID)
 				cardID := normalizeSaudiID(ocr.NationalID)
 				if len(ownID) >= 8 && len(cardID) >= 8 && !isSaudiIDMatch(ownID, cardID) {
-					log.Printf("[LicenseOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, ownID, cardID, ocr.Engine)
+					log.Printf("[LicenseOwnershipMismatch] emp=%s ownID=%s cardID=%s engine=%s", emp.ID, maskIDForLog(ownID), maskIDForLog(cardID), ocr.Engine)
 					return nil, errors.New("هذه الرخصة لا تخصك — رقم الهوية في الصورة لا يطابق رقم هويتك")
 				}
 			}
@@ -299,6 +299,13 @@ func (s *employeeService) ResetPassword(ctx context.Context, id uuid.UUID, newPa
 	}
 
 	return s.repo.UpdatePassword(ctx, id, string(hashed))
+}
+
+func maskIDForLog(id string) string {
+	if len(id) <= 4 {
+		return "****"
+	}
+	return "****" + id[len(id)-4:]
 }
 
 func extractASCIIOnlyDigits(input string) string {

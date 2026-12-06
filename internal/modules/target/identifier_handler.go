@@ -1,11 +1,14 @@
 package target
 
 import (
+	"log"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"delivery-backend/pkg/middleware"
 )
 
 func (h *TargetHandler) ListIdentifiers(c *gin.Context) {
@@ -19,7 +22,8 @@ func (h *TargetHandler) ListIdentifiers(c *gin.Context) {
 
 	list, err := h.targetService.ListIdentifiers(c.Request.Context(), search, status, month, branch)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] ListIdentifiers error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تحميل قائمة المعرفات"})
 		return
 	}
 	c.JSON(http.StatusOK, list)
@@ -284,6 +288,16 @@ func (h *TargetHandler) BlockIdentifier(c *gin.Context) {
 
 // DeleteIdentifier deletes an identifier (Admin only)
 func (h *TargetHandler) DeleteIdentifier(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بحذف بيانات الفروع الأخرى"})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -292,7 +306,8 @@ func (h *TargetHandler) DeleteIdentifier(c *gin.Context) {
 	}
 
 	if err := h.targetService.DeleteIdentifier(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[Target] DeleteIdentifier error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في حذف المعرف"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم حذف المعرف بنجاح"})
@@ -300,8 +315,19 @@ func (h *TargetHandler) DeleteIdentifier(c *gin.Context) {
 
 // DeleteAllIdentifiers wipes all identifiers and related target data (Admin only)
 func (h *TargetHandler) DeleteAllIdentifiers(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بحذف بيانات الفروع الأخرى"})
+		return
+	}
+
 	if err := h.targetService.DeleteAllIdentifiers(c.Request.Context()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في مسح المعرفات: " + err.Error()})
+		log.Printf("[Target] DeleteAllIdentifiers error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "فشل في مسح المعرفات"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "تم مسح جميع المعرفات والبيانات بنجاح"})
