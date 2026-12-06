@@ -296,12 +296,12 @@ func (r *gormEmployeeRepository) GetLocationProfilesByIDs(ctx context.Context, i
 	q := r.db.WithContext(ctx).Table("employees").
 		Select("employees.id, employees.name, employees.job_role, employees.employee_number, employees.phone, employees.personal_image, employees.national_id, employees.key_number, employees.motorcycle_number, employees.application_type, employees.shift, employees.branch_id, branches.name as branch_name, employees.is_working as is_shift_active, (SELECT MAX(ws.start_time) FROM work_sessions ws WHERE ws.employee_id = employees.id AND ws.end_time IS NULL AND ws.deleted_at IS NULL) as shift_started_at").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
-		Where("employees.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
+		Where("employees.deleted_at IS NULL")
 
 	if len(ids) > 0 {
-		q = q.Where("(employees.is_working = ? OR employees.id IN ?)", true, ids)
+		q = q.Where("((employees.is_working = ? AND COALESCE(employees.is_test_account, false) = false) OR employees.id IN ?)", true, ids)
 	} else {
-		q = q.Where("employees.is_working = ?", true)
+		q = q.Where("employees.is_working = ? AND COALESCE(employees.is_test_account, false) = false", true)
 	}
 
 	if branchID != nil && *branchID != uuid.Nil {
