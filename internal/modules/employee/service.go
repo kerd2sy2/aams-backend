@@ -390,13 +390,13 @@ func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req 
 	}
 	if !doc.IsVPN && req.ClientIP != "" {
 		if detected, hit := defaultVPNDetector.CheckIPCached(req.ClientIP, func(resolvedVPN bool) {
-			if resolvedVPN && s.locStore != nil {
+			if s.locStore != nil {
 				updated := doc
-				updated.IsVPN = true
+				updated.IsVPN = resolvedVPN
 				_ = s.locStore.Upsert(context.Background(), updated)
 			}
-		}); hit && detected {
-			doc.IsVPN = true
+		}); hit {
+			doc.IsVPN = detected
 		}
 	}
 	if err := s.locStore.Upsert(ctx, doc); err != nil {
@@ -449,13 +449,13 @@ func (s *employeeService) AppendLocationBatch(ctx context.Context, id uuid.UUID,
 		}
 		if req.ClientIP != "" {
 			if detected, hit := defaultVPNDetector.CheckIPCached(req.ClientIP, func(resolvedVPN bool) {
-				if resolvedVPN && s.locStore != nil {
+				if s.locStore != nil {
 					updated := doc
-					updated.IsVPN = true
+					updated.IsVPN = resolvedVPN
 					_ = s.locStore.Upsert(context.Background(), updated)
 				}
-			}); hit && detected {
-				doc.IsVPN = true
+			}); hit {
+				doc.IsVPN = detected
 			}
 		}
 		_ = s.locStore.Upsert(ctx, doc)
