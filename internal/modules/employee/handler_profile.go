@@ -227,6 +227,7 @@ func (h *EmployeeHandler) SetMyLocation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "إحداثيات الموقع مطلوبة"})
 		return
 	}
+	req.ClientIP = extractRealClientIP(c)
 
 	if err := h.svc.UpdateLocation(c.Request.Context(), empID, req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -250,6 +251,7 @@ func (h *EmployeeHandler) SetMyLocationBatch(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "نقاط الموقع مطلوبة"})
 		return
 	}
+	req.ClientIP = extractRealClientIP(c)
 	distKm, accepted, err := h.svc.AppendLocationBatch(c.Request.Context(), empID, req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "تعذر حفظ نقاط خط السير"})
@@ -313,6 +315,19 @@ func (h *EmployeeHandler) GetEmployeeRoute(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": route})
+}
+
+func extractRealClientIP(c *gin.Context) string {
+	if cf := strings.TrimSpace(c.GetHeader("CF-Connecting-IP")); cf != "" {
+		return cf
+	}
+	if xff := strings.TrimSpace(c.GetHeader("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
+			return strings.TrimSpace(parts[0])
+		}
+	}
+	return strings.TrimSpace(c.ClientIP())
 }
 
 func (h *EmployeeHandler) GetLocations(c *gin.Context) {

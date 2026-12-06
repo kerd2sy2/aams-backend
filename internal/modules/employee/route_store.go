@@ -37,6 +37,7 @@ type RoutePoint struct {
 type BatchLocationRequest struct {
 	SessionID string       `json:"session_id"`
 	Points    []RoutePoint `json:"points"`
+	ClientIP  string       `json:"-"`
 }
 
 type ShiftRouteDoc struct {

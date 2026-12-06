@@ -377,7 +377,7 @@ func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req 
 	if req.IsMockLocation != nil {
 		isMock = *req.IsMockLocation
 	}
-	if err := s.locStore.Upsert(ctx, LiveLocationDoc{
+	doc := LiveLocationDoc{
 		EmployeeID:     id.String(),
 		Latitude:       req.Latitude,
 		Longitude:      req.Longitude,
@@ -387,7 +387,19 @@ func (s *employeeService) UpdateLocation(ctx context.Context, id uuid.UUID, req 
 		IsMockLocation: isMock,
 		OutOfZone:      false,
 		UpdatedAt:      time.Now().UTC(),
-	}); err != nil {
+	}
+	if !doc.IsVPN && req.ClientIP != "" {
+		if detected, hit := defaultVPNDetector.CheckIPCached(req.ClientIP, func(resolvedVPN bool) {
+			if resolvedVPN && s.locStore != nil {
+				updated := doc
+				updated.IsVPN = true
+				_ = s.locStore.Upsert(context.Background(), updated)
+			}
+		}); hit && detected {
+			doc.IsVPN = true
+		}
+	}
+	if err := s.locStore.Upsert(ctx, doc); err != nil {
 		return err
 	}
 	if s.routeStore != nil {
@@ -420,21 +432,33 @@ func (s *employeeService) AppendLocationBatch(ctx context.Context, id uuid.UUID,
 		return 0, 0, err
 	}
 
-	// Always update latest live pin in NoSQL live store
+	// Always update latest live pin in NoSQL live store (with server-side IP VPN detection)
 	last := req.Points[len(req.Points)-1]
 	if !math.IsNaN(last.Lat) && !math.IsNaN(last.Lng) && last.Lat >= -90 && last.Lat <= 90 && last.Lng >= -180 && last.Lng <= 180 && !(last.Lat == 0 && last.Lng == 0) {
 		ts := time.Now().UTC()
 		if last.TS > 0 {
 			ts = time.Unix(last.TS, 0).UTC()
 		}
-		_ = s.locStore.Upsert(ctx, LiveLocationDoc{
+		doc := LiveLocationDoc{
 			EmployeeID:     id.String(),
 			Latitude:       last.Lat,
 			Longitude:      last.Lng,
 			Speed:          last.Speed,
 			IsMockLocation: last.IsMock,
 			UpdatedAt:      ts,
-		})
+		}
+		if req.ClientIP != "" {
+			if detected, hit := defaultVPNDetector.CheckIPCached(req.ClientIP, func(resolvedVPN bool) {
+				if resolvedVPN && s.locStore != nil {
+					updated := doc
+					updated.IsVPN = true
+					_ = s.locStore.Upsert(context.Background(), updated)
+				}
+			}); hit && detected {
+				doc.IsVPN = true
+			}
+		}
+		_ = s.locStore.Upsert(ctx, doc)
 	}
 	return distKm, accepted, nil
 }

@@ -134,6 +134,7 @@ type UpdateLocationRequest struct {
 	Heading        *float64 `json:"heading"`
 	IsVPN          *bool    `json:"is_vpn"`
 	IsMockLocation *bool    `json:"is_mock_location"`
+	ClientIP       string   `json:"-"`
 }
 
 type EmployeeLocationDTO struct {
