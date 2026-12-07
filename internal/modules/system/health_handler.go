@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"delivery-backend/pkg/cache"
 	"delivery-backend/pkg/middleware"
 )
 
@@ -35,8 +37,67 @@ func RegisterCoreHealthRoutes(r *gin.Engine, db *gorm.DB, serverStartTime time.T
 	})
 
 	r.GET("/api/v1/health", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+
+		redisStatus, redisErr := cache.PingRedis(ctx)
+
+		if db == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":    "unhealthy",
+				"database":  "unreachable",
+				"redis":     redisStatus,
+				"app":       "Delivery Employee Management System API",
+				"version":   "1.0.0",
+				"timestamp": time.Now().Format(time.RFC3339),
+			})
+			return
+		}
+
+		sqlDB, err := db.DB()
+		if err != nil {
+			log.Printf("[HEALTH] Failed to get database handle: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":    "unhealthy",
+				"database":  "unreachable",
+				"redis":     redisStatus,
+				"app":       "Delivery Employee Management System API",
+				"version":   "1.0.0",
+				"timestamp": time.Now().Format(time.RFC3339),
+			})
+			return
+		}
+
+		if err := sqlDB.PingContext(ctx); err != nil {
+			log.Printf("[HEALTH] Database ping failed: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":    "unhealthy",
+				"database":  "unreachable",
+				"redis":     redisStatus,
+				"app":       "Delivery Employee Management System API",
+				"version":   "1.0.0",
+				"timestamp": time.Now().Format(time.RFC3339),
+			})
+			return
+		}
+
+		if redisErr != nil {
+			log.Printf("[HEALTH] Redis ping failed: %v", redisErr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":    "unhealthy",
+				"database":  "ok",
+				"redis":     redisStatus,
+				"app":       "Delivery Employee Management System API",
+				"version":   "1.0.0",
+				"timestamp": time.Now().Format(time.RFC3339),
+			})
+			return
+		}
+
 		c.JSON(http.StatusOK, gin.H{
 			"status":    "healthy",
+			"database":  "ok",
+			"redis":     redisStatus,
 			"app":       "Delivery Employee Management System API",
 			"version":   "1.0.0",
 			"timestamp": time.Now().Format(time.RFC3339),

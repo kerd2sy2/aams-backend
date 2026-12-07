@@ -1,6 +1,7 @@
 package target
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -72,5 +73,60 @@ func TestTarget_BranchIsolationOnListAndLink(t *testing.T) {
 	rUnscoped.ServeHTTP(uRec, uReq)
 	if uRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for unscoped supervisor, got %d", uRec.Code)
+	}
+
+	// 3. M1: Branch-scoped ADMIN blocked from global Excel import & settings updates
+	rBranchAdmin := gin.New()
+	rBranchAdmin.Use(func(c *gin.Context) {
+		c.Set("admin_role", "ADMIN")
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &domain.Admin{ID: uuid.New(), Role: "ADMIN", BranchID: &branchA})
+		c.Next()
+	})
+	mod.RegisterRoutes(rBranchAdmin.Group("/api/v1"))
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/target/import/preview", `{}`},
+		{http.MethodPost, "/api/v1/target/import/confirm", `{}`},
+		{http.MethodPut, "/api/v1/target/settings", `{"default_monthly_target":500,"default_daily_target":20}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		rBranchAdmin.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for branch-scoped ADMIN %s %s, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4. M1: Unbranched identifier (Branch == "") fails closed for branch-scoped caller
+	unbranched := Identifier{ID: uuid.New(), Name: "ID-UNBRANCHED", AppName: "NINJA", Branch: "", IsActive: true}
+	_ = db.Create(&unbranched).Error
+	ubReq := httptest.NewRequest(http.MethodPatch, "/api/v1/target/identifiers/"+unbranched.ID.String()+"/block", bytes.NewBufferString(`{"is_blocked":true}`))
+	ubReq.Header.Set("Content-Type", "application/json")
+	ubRec := httptest.NewRecorder()
+	rBranchAdmin.ServeHTTP(ubRec, ubReq)
+	if ubRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unbranched identifier mutation by branch-scoped caller, got %d (%s)", ubRec.Code, ubRec.Body.String())
+	}
+
+	// 5. M1: CreateIdentifier stamps caller's branch automatically for branch-scoped caller
+	cReq := httptest.NewRequest(http.MethodPost, "/api/v1/target/identifiers", bytes.NewBufferString(`{"name":"ID-NEW","app_name":"NINJA","branch":"جدة"}`))
+	cReq.Header.Set("Content-Type", "application/json")
+	cRec := httptest.NewRecorder()
+	r.ServeHTTP(cRec, cReq)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for CreateIdentifier, got %d (%s)", cRec.Code, cRec.Body.String())
+	}
+	var created Identifier
+	if err := json.Unmarshal(cRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal created: %v", err)
+	}
+	if created.Branch != "الرياض" {
+		t.Fatalf("expected created identifier branch to be stamped to الرياض, got %q", created.Branch)
 	}
 }

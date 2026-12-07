@@ -10,4 +10,5 @@ var (
 	ErrInvalidCredentials     = errors.New("بيانات الدخول غير صحيحة")
 	ErrOldPasswordIncorrect   = errors.New("كلمة المرور الحالية غير صحيحة")
 	ErrBranchAccessDenied     = errors.New("لا تملك صلاحية الوصول لموظفي فرع آخر")
+	ErrResetPasswordForbidden = errors.New("غير مصرح: لا تملك صلاحية إعادة تعيين كلمة مرور هذا الحساب")
 )

@@ -124,6 +124,15 @@ func TestWorkHandlers_RBACAndBranchIsolation(t *testing.T) {
 			branchID:   &branchB,
 			wantStatus: http.StatusForbidden,
 		},
+		{
+			name:       "H2: non-employee accountant cannot read session via /work/sessions/:id",
+			method:     http.MethodGet,
+			path:       "/api/v1/work/sessions/" + sessB.ID.String(),
+			role:       "ACCOUNTANT",
+			isEmp:      false,
+			branchID:   &branchB,
+			wantStatus: http.StatusForbidden,
+		},
 	}
 
 	for _, tc := range tests {
@@ -185,4 +194,87 @@ func TestEndWork_ValidationRejectsNegativeAndZeroOnWorkingOdometer(t *testing.T)
 		})
 	}
 	_ = json.Marshal
+}
+
+func TestH2_L1_WorkSessionNilEmployeeAndCrossBranchPlateQueries(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupWorkSecurityTestDB(t)
+
+	branchA := uuid.New()
+	branchB := uuid.New()
+	empA := uuid.New()
+	supA := uuid.New()
+
+	_ = db.Create(&domain.Employee{ID: empA, Name: "Driver A", NationalID: "2000000011", BranchID: &branchA}).Error
+	_ = db.Create(&domain.Vehicle{ID: uuid.New(), PlateNumber: "5555 BBB", VehicleType: "motorcycle", CurrentKM: 900, BranchID: &branchB}).Error
+	_ = db.Create(&domain.Vehicle{ID: uuid.New(), PlateNumber: "1111 AAA", VehicleType: "motorcycle", CurrentKM: 400, BranchID: &branchA}).Error
+
+	nilEmpSess := WorkSession{
+		ID:         uuid.New(),
+		EmployeeID: nil,
+		StartKM:    100,
+		Status:     "ACTIVE",
+	}
+	_ = db.Create(&nilEmpSess).Error
+
+	mod := NewModule(db, nil)
+
+	// 1. H2: Branch-scoped supervisor denied when session.EmployeeID == nil
+	rSup := gin.New()
+	rSup.Use(func(c *gin.Context) {
+		c.Set("admin_id", supA)
+		c.Set("admin_role", "SUPERVISOR")
+		c.Set("branch_id", &branchA)
+		c.Next()
+	})
+	mod.RegisterRoutes(rSup.Group("/api/v1"))
+
+	w1 := httptest.NewRecorder()
+	rSup.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/api/v1/work/sessions/"+nilEmpSess.ID.String(), nil))
+	if w1.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for branch-scoped supervisor on nil-employee session, got %d", w1.Code)
+	}
+
+	// 2. L1: Branch-scoped supervisor denied cross-branch plate in GetLastKM & GetOilHistory
+	w2 := httptest.NewRecorder()
+	rSup.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/v1/work/last-km?plate=5555+BBB", nil))
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-branch GetLastKM, got %d (%s)", w2.Code, w2.Body.String())
+	}
+
+	w3 := httptest.NewRecorder()
+	rSup.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/api/v1/work/oil-history?plate=5555+BBB", nil))
+	if w3.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-branch GetOilHistory, got %d (%s)", w3.Code, w3.Body.String())
+	}
+
+	// Own-branch plate succeeds for supervisor
+	w4 := httptest.NewRecorder()
+	rSup.ServeHTTP(w4, httptest.NewRequest(http.MethodGet, "/api/v1/work/last-km?plate=1111+AAA", nil))
+	if w4.Code != http.StatusOK {
+		t.Fatalf("expected 200 for own-branch GetLastKM, got %d (%s)", w4.Code, w4.Body.String())
+	}
+
+	// 3. L1: Driver denied cross-branch plate in GetLastKM, allowed own-branch plate
+	rDrv := gin.New()
+	rDrv.Use(func(c *gin.Context) {
+		c.Set("is_employee", true)
+		c.Set("employee_id", empA)
+		c.Set("admin_role", "DRIVER")
+		c.Set("branch_id", &branchA)
+		c.Next()
+	})
+	mod.RegisterRoutes(rDrv.Group("/api/v1"))
+
+	w5 := httptest.NewRecorder()
+	rDrv.ServeHTTP(w5, httptest.NewRequest(http.MethodGet, "/api/v1/work/last-km?plate=5555+BBB", nil))
+	if w5.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for driver querying cross-branch plate in GetLastKM, got %d", w5.Code)
+	}
+
+	w6 := httptest.NewRecorder()
+	rDrv.ServeHTTP(w6, httptest.NewRequest(http.MethodGet, "/api/v1/work/last-km?plate=1111+AAA", nil))
+	if w6.Code != http.StatusOK {
+		t.Fatalf("expected 200 for driver querying own-branch plate in GetLastKM, got %d", w6.Code)
+	}
 }

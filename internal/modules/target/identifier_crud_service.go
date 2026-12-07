@@ -145,11 +145,16 @@ func (s *targetService) CreateIdentifier(ctx context.Context, name, appName, cod
 	if len(imageURL) > 0 {
 		img = strings.TrimSpace(imageURL[0])
 	}
+	branch := ""
+	if len(imageURL) > 1 {
+		branch = strings.TrimSpace(imageURL[1])
+	}
 
 	ident := &Identifier{
 		Name:          name,
 		AppName:       appName,
 		Code:          strings.TrimSpace(code),
+		Branch:        branch,
 		ImageURL:      img,
 		MonthlyTarget: monthlyTarget,
 		DailyTarget:   dailyTarget,

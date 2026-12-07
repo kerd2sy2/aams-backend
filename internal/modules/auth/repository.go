@@ -26,6 +26,7 @@ type AdminRepository interface {
 	FindByEmployeeID(ctx context.Context, employeeID uuid.UUID) (*Admin, error)
 	FindAll(ctx context.Context) ([]Admin, error)
 	FindEmployeeByLogin(ctx context.Context, login string) (map[string]interface{}, error)
+	FindRoleByID(ctx context.Context, id uuid.UUID) (*Role, error)
 }
 
 type RoleRepository interface {

@@ -117,7 +117,7 @@ func (h *AttendanceHandler) GetAttendance(c *gin.Context) {
 	if !ok {
 		return
 	}
-	date := c.DefaultQuery("date", time.Now().Format("2006-01-02"))
+	date := strings.TrimSpace(c.Query("date"))
 	var branchID *uuid.UUID
 	if !scope.IsGlobal || scope.BranchID != nil {
 		branchID = scope.BranchID
@@ -133,8 +133,13 @@ func (h *AttendanceHandler) GetAttendance(c *gin.Context) {
 		return
 	}
 
+	resolvedDate := date
+	if resolvedDate == "" {
+		resolvedDate, _ = normalizeDateYMD("")
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"date": date,
+		"date": resolvedDate,
 		"data": attendance,
 	})
 }
@@ -171,6 +176,7 @@ func (h *AttendanceHandler) ToggleAttendance(c *gin.Context) {
 	allowedStatuses := map[string]bool{
 		"present":             true,
 		"absent":              true,
+		"excused":             true,
 		"no_shift":            true,
 		"sick_with_report":    true,
 		"sick_without_report": true,

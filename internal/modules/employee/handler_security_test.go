@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	rootDomain "delivery-backend/internal/domain"
+	sharedRepo "delivery-backend/internal/repository"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -142,5 +143,114 @@ func TestEmployee_ChangePasswordAndValidation(t *testing.T) {
 	badImg := "javascript:alert(1)"
 	if _, err := svc.UpdateMyProfile(context.Background(), emp.ID, UpdateMyProfileRequest{PersonalImage: &badImg}); err == nil {
 		t.Fatalf("expected javascript: image URL to fail")
+	}
+}
+
+func TestC2_ResetPassword_BlocksPrivilegedAndLinkedAdminTakeover(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupEmployeeTestDB(t)
+	if err := db.AutoMigrate(&rootDomain.Admin{}); err != nil {
+		t.Fatalf("automigrate admin failed: %v", err)
+	}
+
+	repo := NewEmployeeRepository(db)
+	adminRepo := sharedRepo.NewAdminRepository(db)
+	svc := NewEmployeeService(repo, adminRepo)
+	h := NewEmployeeHandler(svc, nil)
+
+	branchA := uuid.New()
+	db.Create(&rootDomain.Branch{ID: branchA, Name: "Branch A"})
+
+	// 1. Same-branch employee linked to an OWNER admin account
+	linkedEmp, err := svc.Create(context.Background(), CreateEmployeeRequest{
+		Name:       "Linked Exec",
+		NationalID: "2000000091",
+		JobRole:    "DRIVER",
+		BranchID:   &branchA,
+	})
+	if err != nil {
+		t.Fatalf("create linkedEmp failed: %v", err)
+	}
+	origAdminHash, _ := bcrypt.GenerateFromPassword([]byte("OwnerSecret123!"), bcrypt.DefaultCost)
+	linkedAdmin := &rootDomain.Admin{
+		ID:         uuid.New(),
+		Name:       "Owner User",
+		Email:      "owner@test.com",
+		Username:   "owner1",
+		Password:   string(origAdminHash),
+		Role:       "OWNER",
+		EmployeeID: &linkedEmp.ID,
+		BranchID:   &branchA,
+	}
+	db.Create(linkedAdmin)
+
+	// 2. Same-branch employee with ADMIN JobRole (not linked to admin table)
+	adminJobEmp, err := svc.Create(context.Background(), CreateEmployeeRequest{
+		Name:       "Branch Admin Emp",
+		NationalID: "2000000092",
+		JobRole:    "ADMIN",
+		BranchID:   &branchA,
+	})
+	if err != nil {
+		t.Fatalf("create adminJobEmp failed: %v", err)
+	}
+
+	// 3. Regular DRIVER in same branch (allowed for SUPERVISOR)
+	driverEmp, err := svc.Create(context.Background(), CreateEmployeeRequest{
+		Name:       "Normal Driver",
+		NationalID: "2000000093",
+		JobRole:    "DRIVER",
+		BranchID:   &branchA,
+	})
+	if err != nil {
+		t.Fatalf("create driverEmp failed: %v", err)
+	}
+
+	callReset := func(callerRole string, targetID uuid.UUID) int {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/employees/"+targetID.String()+"/reset-password", bytes.NewBufferString(`{"password":"NewPassword123!"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: targetID.String()}}
+		c.Set("admin_role", callerRole)
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &rootDomain.Admin{ID: uuid.New(), Role: callerRole, BranchID: &branchA})
+		h.ResetPassword(c)
+		return w.Code
+	}
+
+	if code := callReset("SUPERVISOR", linkedEmp.ID); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when SUPERVISOR resets employee linked to OWNER, got %d", code)
+	}
+	var reloadedAdmin rootDomain.Admin
+	db.First(&reloadedAdmin, "id = ?", linkedAdmin.ID)
+	if reloadedAdmin.Password != string(origAdminHash) {
+		t.Fatalf("linked OWNER admin password was overwritten!")
+	}
+
+	if code := callReset("SUPERVISOR", adminJobEmp.ID); code != http.StatusForbidden {
+		t.Fatalf("expected 403 when SUPERVISOR resets employee with ADMIN JobRole, got %d", code)
+	}
+
+	if code := callReset("SUPERVISOR", driverEmp.ID); code != http.StatusOK {
+		t.Fatalf("expected 200 when SUPERVISOR resets normal DRIVER in same branch, got %d", code)
+	}
+
+	// NV1: extractRealClientIP must not trust raw spoofed CF-Connecting-IP / X-Forwarded-For
+	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
+	var gotIP string
+	r.GET("/ip", func(c *gin.Context) {
+		gotIP = extractRealClientIP(c)
+		c.Status(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/ip", nil)
+	req.RemoteAddr = "203.0.113.10:54321"
+	req.Header.Set("CF-Connecting-IP", "1.2.3.4")
+	req.Header.Set("X-Forwarded-For", "5.6.7.8")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if gotIP != "203.0.113.10" {
+		t.Fatalf("expected trusted ClientIP 203.0.113.10, got %q", gotIP)
 	}
 }

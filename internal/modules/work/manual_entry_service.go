@@ -28,31 +28,53 @@ func normalizeManualAppTypeKey(raw string) string {
 	}
 }
 
-func buildSingleAppOrdersJSON(appType, appID string, ordersCount int) string {
-	normType := normalizeManualAppTypeKey(appType)
-	cleanID := strings.TrimSpace(appID)
-	if normType == "" && cleanID == "" {
-		return ""
-	}
-	if ordersCount < 0 {
-		ordersCount = 0
-	}
-	payload := []struct {
-		AppType     string `json:"app_type"`
-		AppID       string `json:"app_id,omitempty"`
-		OrdersCount int    `json:"orders_count"`
-	}{
-		{
+type manualAppOrderEntry struct {
+	AppType     string `json:"app_type"`
+	AppID       string `json:"app_id,omitempty"`
+	OrdersCount int    `json:"orders_count"`
+}
+
+func buildAppOrdersJSON(entries []manualAppOrderEntry) string {
+	merged := make([]manualAppOrderEntry, 0, len(entries))
+	idxByKey := make(map[string]int, len(entries))
+	for _, entry := range entries {
+		normType := normalizeManualAppTypeKey(entry.AppType)
+		cleanID := strings.TrimSpace(entry.AppID)
+		if normType == "" && cleanID == "" {
+			continue
+		}
+		orders := entry.OrdersCount
+		if orders < 0 {
+			orders = 0
+		}
+		key := normType + "||" + strings.ToLower(cleanID)
+		if idx, exists := idxByKey[key]; exists {
+			merged[idx].OrdersCount += orders
+			continue
+		}
+		idxByKey[key] = len(merged)
+		merged = append(merged, manualAppOrderEntry{
 			AppType:     normType,
 			AppID:       cleanID,
-			OrdersCount: ordersCount,
-		},
+			OrdersCount: orders,
+		})
 	}
-	encoded, err := json.Marshal(payload)
+	if len(merged) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return ""
 	}
 	return string(encoded)
+}
+
+func buildSingleAppOrdersJSON(appType, appID string, ordersCount int) string {
+	return buildAppOrdersJSON([]manualAppOrderEntry{{
+		AppType:     appType,
+		AppID:       appID,
+		OrdersCount: ordersCount,
+	}})
 }
 
 func (s *workService) SaveManualEntries(
@@ -75,9 +97,30 @@ func (s *workService) SaveManualEntries(
 
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 
+	// Group entries by date (preserving order) so multiple rows on the same date
+	// with different apps/identifiers are intelligently combined into one multi-app WorkSession.
+	type dateGroup struct {
+		dateStr string
+		items   []ManualDailyEntryItem
+	}
+	groups := make([]dateGroup, 0, len(req.Entries))
+	groupIdxByDate := make(map[string]int, len(req.Entries))
+	for _, item := range req.Entries {
+		dateStr := strings.TrimSpace(item.Date)
+		if idx, exists := groupIdxByDate[dateStr]; exists {
+			groups[idx].items = append(groups[idx].items, item)
+		} else {
+			groupIdxByDate[dateStr] = len(groups)
+			groups = append(groups, dateGroup{
+				dateStr: dateStr,
+				items:   []ManualDailyEntryItem{item},
+			})
+		}
+	}
+
 	err = s.repo.ExecInTx(ctx, func(txRepo WorkRepository) error {
-		for _, item := range req.Entries {
-			dateStr := strings.TrimSpace(item.Date)
+		for _, grp := range groups {
+			dateStr := grp.dateStr
 			parsedDay, parseErr := time.ParseInLocation("2006-01-02", dateStr, riyadh)
 			if parseErr != nil {
 				return fmt.Errorf("صيغة التاريخ غير صالحة (%s)", dateStr)
@@ -86,20 +129,72 @@ func (s *workService) SaveManualEntries(
 			startTime := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 10, 0, 0, 0, riyadh)
 			endTime := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 22, 0, 0, 0, riyadh)
 
-			distance := item.Distance
-			startKM := item.StartKM
-			endKM := item.EndKM
+			// Aggregate orders, distance, fuel, apps/identifiers, and notes across all rows for this date
+			totalOrders := 0
+			totalDistance := 0.0
+			totalFuel := 0.0
+			var startKM, endKM float64
+			explicitAppID := ""
+			explicitAppType := ""
+			appEntries := make([]manualAppOrderEntry, 0, len(grp.items))
+			noteSet := make(map[string]bool)
+			notesList := make([]string, 0, len(grp.items))
 
-			if distance <= 0 && endKM > startKM {
-				distance = endKM - startKM
-			} else if distance > 0 && endKM <= 0 && startKM > 0 {
+			for _, item := range grp.items {
+				totalOrders += item.OrdersCount
+				totalFuel += item.FuelCost
+
+				itemDist := item.Distance
+				if itemDist <= 0 && item.EndKM > item.StartKM {
+					itemDist = item.EndKM - item.StartKM
+				}
+				totalDistance += itemDist
+				if startKM == 0 && item.StartKM > 0 {
+					startKM = item.StartKM
+				}
+				if item.EndKM > endKM {
+					endKM = item.EndKM
+				}
+
+				aID := strings.TrimSpace(item.ApplicationID)
+				aType := strings.TrimSpace(item.ApplicationType)
+				if explicitAppID == "" && aID != "" {
+					explicitAppID = aID
+				}
+				if explicitAppType == "" && aType != "" {
+					explicitAppType = aType
+				}
+
+				effID := aID
+				if effID == "" {
+					effID = emp.ApplicationID
+				}
+				effType := aType
+				if effType == "" {
+					effType = emp.ApplicationType
+				}
+				if effType != "" || effID != "" {
+					appEntries = append(appEntries, manualAppOrderEntry{
+						AppType:     effType,
+						AppID:       effID,
+						OrdersCount: item.OrdersCount,
+					})
+				}
+
+				n := strings.TrimSpace(item.Notes)
+				if n != "" && n != "إدخال يدوي من لوحة التحكم" && !noteSet[n] {
+					noteSet[n] = true
+					notesList = append(notesList, n)
+				}
+			}
+
+			distance := totalDistance
+			if distance > 0 && endKM <= 0 && startKM > 0 {
 				endKM = startKM + distance
 			} else if distance > 0 && startKM <= 0 && endKM <= 0 {
 				endKM = distance
 			}
 
-			explicitAppID := strings.TrimSpace(item.ApplicationID)
-			explicitAppType := strings.TrimSpace(item.ApplicationType)
 			defaultAppID := explicitAppID
 			if defaultAppID == "" {
 				defaultAppID = emp.ApplicationID
@@ -109,9 +204,10 @@ func (s *workService) SaveManualEntries(
 				defaultAppType = emp.ApplicationType
 			}
 
-			noteText := strings.TrimSpace(item.Notes)
-			if noteText == "" {
-				noteText = "إدخال يدوي من لوحة التحكم"
+			combinedAppOrdersJSON := buildAppOrdersJSON(appEntries)
+			noteText := "إدخال يدوي من لوحة التحكم"
+			if len(notesList) > 0 {
+				noteText = strings.Join(notesList, " | ")
 			}
 
 			// Check if the employee has an ACTIVE session on this same Riyadh date so we never leave an orphaned ACTIVE row
@@ -135,28 +231,30 @@ func (s *workService) SaveManualEntries(
 					}
 				}
 
-				existing.OrdersCount = item.OrdersCount
+				existing.OrdersCount = totalOrders
 				existing.Distance = distance
-				existing.FuelCost = item.FuelCost
+				existing.FuelCost = totalFuel
 				if startKM > 0 {
 					existing.StartKM = startKM
 				}
 				if endKM > 0 {
 					existing.EndKM = endKM
 				}
-				// Update identifier/app AND keep app_orders_json in sync so mobile app immediately reflects the change
+				// Update identifier/app AND keep app_orders_json in sync so multi-app days are preserved
 				if explicitAppID != "" {
 					existing.ApplicationID = explicitAppID
 				}
 				if explicitAppType != "" {
 					existing.ApplicationType = explicitAppType
 				}
-				if explicitAppType != "" || explicitAppID != "" {
-					if synced := buildSingleAppOrdersJSON(existing.ApplicationType, existing.ApplicationID, item.OrdersCount); synced != "" {
+				if combinedAppOrdersJSON != "" {
+					existing.AppOrdersJSON = combinedAppOrdersJSON
+				} else if explicitAppType != "" || explicitAppID != "" {
+					if synced := buildSingleAppOrdersJSON(existing.ApplicationType, existing.ApplicationID, totalOrders); synced != "" {
 						existing.AppOrdersJSON = synced
 					}
 				} else {
-					reconcileAppOrdersJSON(existing, item.OrdersCount)
+					reconcileAppOrdersJSON(existing, totalOrders)
 				}
 				existing.Notes = noteText
 				existing.IsReviewed = true
@@ -189,7 +287,7 @@ func (s *workService) SaveManualEntries(
 
 				if s.empProvider != nil {
 					deltaDist := distance - prevReviewedDist
-					deltaOrders := item.OrdersCount - prevReviewedOrders
+					deltaOrders := totalOrders - prevReviewedOrders
 					if deltaDist != 0 || deltaOrders != 0 || sameDayActive != nil {
 						if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, deltaDist, deltaOrders); err != nil {
 							return err
@@ -201,9 +299,9 @@ func (s *workService) SaveManualEntries(
 			} else if sameDayActive != nil {
 				// Convert the same-day ACTIVE session directly into COMPLETED + Reviewed
 				sameDayActive.EndTime = &endTime
-				sameDayActive.OrdersCount = item.OrdersCount
+				sameDayActive.OrdersCount = totalOrders
 				sameDayActive.Distance = distance
-				sameDayActive.FuelCost = item.FuelCost
+				sameDayActive.FuelCost = totalFuel
 				if startKM > 0 {
 					sameDayActive.StartKM = startKM
 				}
@@ -220,12 +318,14 @@ func (s *workService) SaveManualEntries(
 				} else if sameDayActive.ApplicationType == "" {
 					sameDayActive.ApplicationType = defaultAppType
 				}
-				if explicitAppType != "" || explicitAppID != "" || sameDayActive.AppOrdersJSON == "" {
-					if synced := buildSingleAppOrdersJSON(sameDayActive.ApplicationType, sameDayActive.ApplicationID, item.OrdersCount); synced != "" {
+				if combinedAppOrdersJSON != "" {
+					sameDayActive.AppOrdersJSON = combinedAppOrdersJSON
+				} else if explicitAppType != "" || explicitAppID != "" || sameDayActive.AppOrdersJSON == "" {
+					if synced := buildSingleAppOrdersJSON(sameDayActive.ApplicationType, sameDayActive.ApplicationID, totalOrders); synced != "" {
 						sameDayActive.AppOrdersJSON = synced
 					}
 				} else {
-					reconcileAppOrdersJSON(sameDayActive, item.OrdersCount)
+					reconcileAppOrdersJSON(sameDayActive, totalOrders)
 				}
 				sameDayActive.Status = "COMPLETED"
 				sameDayActive.IsReviewed = true
@@ -240,7 +340,7 @@ func (s *workService) SaveManualEntries(
 				}
 
 				if s.empProvider != nil {
-					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount); err != nil {
+					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, totalOrders); err != nil {
 						return err
 					}
 				}
@@ -255,11 +355,11 @@ func (s *workService) SaveManualEntries(
 					StartKM:              startKM,
 					EndKM:                endKM,
 					Distance:             distance,
-					OrdersCount:          item.OrdersCount,
-					FuelCost:             item.FuelCost,
+					OrdersCount:          totalOrders,
+					FuelCost:             totalFuel,
 					ApplicationID:        defaultAppID,
 					ApplicationType:      defaultAppType,
-					AppOrdersJSON:        buildSingleAppOrdersJSON(defaultAppType, defaultAppID, item.OrdersCount),
+					AppOrdersJSON:        combinedAppOrdersJSON,
 					VehicleType:          emp.VehicleType,
 					MotorcycleNumber:     emp.MotorcycleNumber,
 					Status:               "COMPLETED",
@@ -271,7 +371,7 @@ func (s *workService) SaveManualEntries(
 					Notes:                noteText,
 					OriginalStartKM:      startKM,
 					OriginalEndKM:        endKM,
-					OriginalOrdersCount:  item.OrdersCount,
+					OriginalOrdersCount:  totalOrders,
 				}
 
 				if err := txRepo.Create(ctx, newSess); err != nil {
@@ -279,7 +379,7 @@ func (s *workService) SaveManualEntries(
 				}
 
 				if s.empProvider != nil {
-					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, item.OrdersCount); err != nil {
+					if err := s.empProvider.UpdateEmployeeOnEndWork(ctx, empUUID, distance, totalOrders); err != nil {
 						return err
 					}
 				}

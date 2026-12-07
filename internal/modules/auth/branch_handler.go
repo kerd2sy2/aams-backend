@@ -20,6 +20,16 @@ func NewBranchHandler(svc BranchService) *BranchHandler {
 }
 
 func (h *BranchHandler) Create(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCrossBranchForbidden.Error()})
+		return
+	}
+
 	var req CreateBranchRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "اسم الفرع مطلوب"})
@@ -37,10 +47,21 @@ func (h *BranchHandler) Create(c *gin.Context) {
 }
 
 func (h *BranchHandler) Update(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "معرف الفرع غير صالح"})
+		return
+	}
+
+	if !scope.IsGlobal && !scope.AllowsBranch(&id) {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCrossBranchForbidden.Error()})
 		return
 	}
 
@@ -61,6 +82,16 @@ func (h *BranchHandler) Update(c *gin.Context) {
 }
 
 func (h *BranchHandler) Delete(c *gin.Context) {
+	scope, err := middleware.ResolveBranchScope(c)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCrossBranchForbidden.Error()})
+		return
+	}
+
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {

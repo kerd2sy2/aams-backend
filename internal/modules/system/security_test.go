@@ -195,3 +195,42 @@ func TestSystemBranchIsolationAndIDORs(t *testing.T) {
 		}
 	})
 }
+
+func TestAuditLogsRoutesAreAppendOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupSystemTestDB(t)
+	mod := NewModule(db)
+
+	branchA := uuid.New()
+	r := gin.New()
+	api := r.Group("/api/v1")
+	api.Use(func(c *gin.Context) {
+		c.Set("admin_role", "SUPER_ADMIN")
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &domain.Admin{ID: uuid.New(), Role: "SUPER_ADMIN", BranchID: &branchA})
+		c.Next()
+	})
+	mod.RegisterRoutes(api)
+
+	// GET /api/v1/audit-logs must remain accessible
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/audit-logs", nil)
+	getW := httptest.NewRecorder()
+	r.ServeHTTP(getW, getReq)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("expected GET /api/v1/audit-logs to return 200, got %d", getW.Code)
+	}
+
+	// Destructive DELETE routes must no longer be registered
+	for _, path := range []string{
+		"/api/v1/audit-logs/clear",
+		"/api/v1/audit-logs/bulk",
+		"/api/v1/audit-logs/" + uuid.New().String(),
+	} {
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("expected DELETE %s to be disallowed (404/405), got %d", path, w.Code)
+		}
+	}
+}

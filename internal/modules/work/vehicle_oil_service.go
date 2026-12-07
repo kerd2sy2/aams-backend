@@ -12,6 +12,18 @@ import (
 
 )
 
+func (s *workService) GetVehicleBranchID(ctx context.Context, plateNumber string) (*uuid.UUID, bool) {
+	clean := strings.TrimSpace(plateNumber)
+	if clean == "" || s.vehicleProvider == nil {
+		return nil, false
+	}
+	vInfo, err := s.vehicleProvider.GetVehicleInfo(ctx, clean)
+	if err != nil || vInfo == nil {
+		return nil, false
+	}
+	return vInfo.BranchID, true
+}
+
 func (s *workService) GetLastSessionOrVehicleKM(ctx context.Context, empID uuid.UUID, motorcycleNumber string) (*LastKMResponse, error) {
 	resp := &LastKMResponse{}
 

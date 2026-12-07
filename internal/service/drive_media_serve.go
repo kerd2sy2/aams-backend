@@ -75,24 +75,47 @@ func (s *DriveMediaService) ServeUpload(c *gin.Context) {
 	s.ServeRelPath(c, relPath, false)
 }
 
+func isSensitiveMediaPath(cleanRel string) bool {
+	lower := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(cleanRel), "/"))
+	for _, seg := range strings.Split(lower, "/") {
+		switch seg {
+		case "national_id", "license", "investigation":
+			return true
+		}
+	}
+	return false
+}
+
+func setMediaCacheHeaders(c *gin.Context, isPrivateVideo, isSensitive bool) {
+	if isPrivateVideo {
+		c.Header("Cache-Control", "private, no-cache, no-store, must-revalidate")
+		return
+	}
+	if isSensitive {
+		c.Header("Cache-Control", "private, no-store, must-revalidate")
+		c.Header("X-Robots-Tag", "noindex, nofollow")
+		return
+	}
+	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+}
+
 // ServeRelPath serves a relative path under uploads/ from local disk or Google Drive.
 func (s *DriveMediaService) ServeRelPath(c *gin.Context, relPath string, isPrivateVideo bool) bool {
 	cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(relPath)), "/")
+	isSensitive := isSensitiveMediaPath(cleanRel)
 	localPath := filepath.Join(s.uploadsDir, filepath.FromSlash(cleanRel))
 	if fi, err := os.Stat(localPath); err == nil && !fi.IsDir() {
 		if isPrivateVideo {
 			c.Header("Content-Type", "video/mp4")
-			c.Header("Cache-Control", "private, no-cache, no-store, must-revalidate")
-		} else {
-			c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		}
+		setMediaCacheHeaders(c, isPrivateVideo, isSensitive)
 		c.File(localPath)
 		return true
 	}
 
-	if !isPrivateVideo && c.GetHeader("Range") == "" && c.Request.Method == http.MethodGet {
+	if !isPrivateVideo && !isSensitive && c.GetHeader("Range") == "" && c.Request.Method == http.MethodGet {
 		if cached, ok := s.getRAM(cleanRel); ok {
-			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+			setMediaCacheHeaders(c, false, false)
 			c.Header("X-Media-Source", "gdrive-ram")
 			c.Data(http.StatusOK, cached.contentType, cached.data)
 			return true
@@ -154,11 +177,7 @@ func (s *DriveMediaService) ServeRelPath(c *gin.Context, relPath string, isPriva
 		}
 	}
 
-	if isPrivateVideo {
-		c.Header("Cache-Control", "private, no-cache, no-store, must-revalidate")
-	} else {
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-	}
+	setMediaCacheHeaders(c, isPrivateVideo, isSensitive)
 	c.Header("X-Media-Source", "gdrive")
 
 	for _, hdr := range []string{"Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
@@ -179,7 +198,7 @@ func (s *DriveMediaService) ServeRelPath(c *gin.Context, relPath string, isPriva
 	}
 
 	// Cache small public images in RAM for instant repeat loads
-	if !isPrivateVideo && resp.StatusCode == http.StatusOK && c.GetHeader("Range") == "" && resp.ContentLength > 0 && resp.ContentLength <= 2*1024*1024 {
+	if !isPrivateVideo && !isSensitive && resp.StatusCode == http.StatusOK && c.GetHeader("Range") == "" && resp.ContentLength > 0 && resp.ContentLength <= 2*1024*1024 {
 		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024+1))
 		if readErr == nil && len(bodyBytes) <= 2*1024*1024 {
 			s.putRAM(cleanRel, bodyBytes, contentType)

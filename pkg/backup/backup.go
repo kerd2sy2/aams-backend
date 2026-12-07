@@ -98,36 +98,57 @@ func (s *Service) dump() {
 	s.cleanOldBackups()
 }
 
-// cleanOldBackups removes the oldest backup files when the count exceeds maxBackups.
+// cleanOldBackups removes the oldest backup files (by modification time) when the count exceeds maxBackups.
 func (s *Service) cleanOldBackups() {
+	if s.maxBackups <= 0 {
+		return
+	}
+
 	entries, err := os.ReadDir(s.backupDir)
 	if err != nil {
 		return
 	}
 
-	var backups []os.DirEntry
+	type backupFile struct {
+		name    string
+		modTime time.Time
+	}
+
+	var backups []backupFile
 	for _, e := range entries {
-		if !e.IsDir() && filepath.Ext(e.Name()) == ".dump" {
-			backups = append(backups, e)
+		if e.IsDir() || filepath.Ext(e.Name()) != ".dump" {
+			continue
 		}
+		info, err := e.Info()
+		if err != nil {
+			log.Printf("[نسخ احتياطي] تعذر قراءة بيانات النسخة %s: %v", e.Name(), err)
+			continue
+		}
+		backups = append(backups, backupFile{
+			name:    e.Name(),
+			modTime: info.ModTime(),
+		})
 	}
 
 	if len(backups) <= s.maxBackups {
 		return
 	}
 
-	// Sort by name (timestamp-based) — oldest first
+	// Sort by modification time — oldest first (prevents prefix changes like delivery_db_ -> aams_db_ from deleting newer dumps)
 	sort.Slice(backups, func(i, j int) bool {
-		return backups[i].Name() < backups[j].Name()
+		if !backups[i].modTime.Equal(backups[j].modTime) {
+			return backups[i].modTime.Before(backups[j].modTime)
+		}
+		return backups[i].name < backups[j].name
 	})
 
 	toDelete := len(backups) - s.maxBackups
 	for i := 0; i < toDelete; i++ {
-		path := filepath.Join(s.backupDir, backups[i].Name())
+		path := filepath.Join(s.backupDir, backups[i].name)
 		if err := os.Remove(path); err != nil {
-			log.Printf("[نسخ احتياطي] فشل حذف النسخة القديمة %s: %v", backups[i].Name(), err)
+			log.Printf("[نسخ احتياطي] فشل حذف النسخة القديمة %s: %v", backups[i].name, err)
 		} else {
-			log.Printf("[نسخ احتياطي] تم حذف نسخة قديمة: %s", backups[i].Name())
+			log.Printf("[نسخ احتياطي] تم حذف نسخة قديمة: %s", backups[i].name)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"delivery-backend/internal/domain"
 
@@ -33,6 +34,10 @@ func (s *stubEmpFinder) FindEmployeeByID(_ context.Context, id uuid.UUID) (*Empl
 
 func (s *stubEmpFinder) FindDailyWorkActivity(_ context.Context, _ string, _ *uuid.UUID) (map[uuid.UUID]*DailyWorkActivity, error) {
 	return map[uuid.UUID]*DailyWorkActivity{}, nil
+}
+
+func (s *stubEmpFinder) FindLastShiftStartsBefore(_ context.Context, _ []uuid.UUID, _ time.Time) (map[uuid.UUID]time.Time, error) {
+	return map[uuid.UUID]time.Time{}, nil
 }
 
 func TestAttendance_BranchIsolationAndDateValidation(t *testing.T) {

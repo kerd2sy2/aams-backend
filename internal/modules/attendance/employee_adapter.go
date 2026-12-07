@@ -2,6 +2,7 @@ package attendance
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,28 +10,79 @@ import (
 	"gorm.io/gorm"
 )
 
+type nullableScanTime struct {
+	Time  time.Time
+	Valid bool
+}
+
+func (nt *nullableScanTime) Scan(value any) error {
+	if value == nil {
+		nt.Time, nt.Valid = time.Time{}, false
+		return nil
+	}
+	switch v := value.(type) {
+	case time.Time:
+		nt.Time, nt.Valid = v, !v.IsZero()
+		return nil
+	case []byte:
+		return nt.parseString(string(v))
+	case string:
+		return nt.parseString(v)
+	default:
+		return fmt.Errorf("unsupported time scan type %T", value)
+	}
+}
+
+func (nt *nullableScanTime) parseString(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		nt.Time, nt.Valid = time.Time{}, false
+		return nil
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			nt.Time, nt.Valid = parsed, true
+			return nil
+		}
+	}
+	return fmt.Errorf("cannot parse time string %q", s)
+}
+
 type gormEmployeeFinder struct {
 	db *gorm.DB
 }
 
 func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uuid.UUID) ([]EmployeeInfo, error) {
 	var rows []struct {
-		ID          uuid.UUID  `gorm:"column:id"`
-		Name        string     `gorm:"column:name"`
-		KeyNumber   string     `gorm:"column:key_number"`
-		NationalID  string     `gorm:"column:national_id"`
-		BranchID    *uuid.UUID `gorm:"column:branch_id"`
-		VehicleType string     `gorm:"column:vehicle_type"`
-		BranchName  string     `gorm:"column:branch_name"`
+		ID              uuid.UUID  `gorm:"column:id"`
+		Name            string     `gorm:"column:name"`
+		KeyNumber       string     `gorm:"column:key_number"`
+		NationalID      string     `gorm:"column:national_id"`
+		BranchID        *uuid.UUID `gorm:"column:branch_id"`
+		VehicleType     string     `gorm:"column:vehicle_type"`
+		Shift           string     `gorm:"column:shift"`
+		ApplicationType string     `gorm:"column:application_type"`
+		AssignedApps    string     `gorm:"column:assigned_apps"`
+		WorkStatus      string     `gorm:"column:work_status"`
+		BranchName      string     `gorm:"column:branch_name"`
 	}
 
 	q := f.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
+		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, employees.shift, employees.application_type, employees.assigned_apps, employees.work_status, branches.name as branch_name").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.deleted_at IS NULL").
 		Where("(employees.job_role IS NULL OR employees.job_role = '' OR UPPER(employees.job_role) = 'DRIVER')").
 		Where("(employees.role_name IS NULL OR employees.role_name = '' OR UPPER(employees.role_name) NOT IN ('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'MANAGER', 'EDARA'))").
-		Where("(employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) = 'ACTIVE')").
+		Where("(employees.work_status IS NULL OR employees.work_status = '' OR UPPER(employees.work_status) IN ('ACTIVE', 'SICK_LEAVE'))").
 		Where("COALESCE(employees.is_test_account, false) = false")
 
 	if branchID != nil && *branchID != uuid.Nil {
@@ -44,13 +96,17 @@ func (f *gormEmployeeFinder) FindAllEmployees(ctx context.Context, branchID *uui
 	result := make([]EmployeeInfo, len(rows))
 	for i, r := range rows {
 		result[i] = EmployeeInfo{
-			ID:          r.ID,
-			Name:        r.Name,
-			KeyNumber:   r.KeyNumber,
-			NationalID:  r.NationalID,
-			BranchID:    r.BranchID,
-			BranchName:  r.BranchName,
-			VehicleType: r.VehicleType,
+			ID:              r.ID,
+			Name:            r.Name,
+			KeyNumber:       r.KeyNumber,
+			NationalID:      r.NationalID,
+			BranchID:        r.BranchID,
+			BranchName:      r.BranchName,
+			VehicleType:     r.VehicleType,
+			Shift:           r.Shift,
+			ApplicationType: r.ApplicationType,
+			AssignedApps:    r.AssignedApps,
+			WorkStatus:      r.WorkStatus,
 		}
 	}
 	return result, nil
@@ -140,17 +196,20 @@ func (f *gormEmployeeFinder) FindDailyWorkActivity(ctx context.Context, date str
 
 func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID) (*EmployeeInfo, error) {
 	var r struct {
-		ID          uuid.UUID  `gorm:"column:id"`
-		Name        string     `gorm:"column:name"`
-		KeyNumber   string     `gorm:"column:key_number"`
-		NationalID  string     `gorm:"column:national_id"`
-		BranchID    *uuid.UUID `gorm:"column:branch_id"`
-		VehicleType string     `gorm:"column:vehicle_type"`
-		BranchName  string     `gorm:"column:branch_name"`
+		ID              uuid.UUID  `gorm:"column:id"`
+		Name            string     `gorm:"column:name"`
+		KeyNumber       string     `gorm:"column:key_number"`
+		NationalID      string     `gorm:"column:national_id"`
+		BranchID        *uuid.UUID `gorm:"column:branch_id"`
+		VehicleType     string     `gorm:"column:vehicle_type"`
+		Shift           string     `gorm:"column:shift"`
+		ApplicationType string     `gorm:"column:application_type"`
+		AssignedApps    string     `gorm:"column:assigned_apps"`
+		BranchName      string     `gorm:"column:branch_name"`
 	}
 
 	err := f.db.WithContext(ctx).Table("employees").
-		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, branches.name as branch_name").
+		Select("employees.id, employees.name, employees.key_number, employees.national_id, employees.branch_id, employees.vehicle_type, employees.shift, employees.application_type, employees.assigned_apps, branches.name as branch_name").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("employees.id = ?", id).
 		First(&r).Error
@@ -159,12 +218,47 @@ func (f *gormEmployeeFinder) FindEmployeeByID(ctx context.Context, id uuid.UUID)
 	}
 
 	return &EmployeeInfo{
-		ID:          r.ID,
-		Name:        r.Name,
-		KeyNumber:   r.KeyNumber,
-		NationalID:  r.NationalID,
-		BranchID:    r.BranchID,
-		BranchName:  r.BranchName,
-		VehicleType: r.VehicleType,
+		ID:              r.ID,
+		Name:            r.Name,
+		KeyNumber:       r.KeyNumber,
+		NationalID:      r.NationalID,
+		BranchID:        r.BranchID,
+		BranchName:      r.BranchName,
+		VehicleType:     r.VehicleType,
+		Shift:           r.Shift,
+		ApplicationType: r.ApplicationType,
+		AssignedApps:    r.AssignedApps,
 	}, nil
+}
+
+func (f *gormEmployeeFinder) FindLastShiftStartsBefore(ctx context.Context, employeeIDs []uuid.UUID, before time.Time) (map[uuid.UUID]time.Time, error) {
+	result := make(map[uuid.UUID]time.Time)
+	if len(employeeIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []struct {
+		EmployeeID    uuid.UUID        `gorm:"column:employee_id"`
+		LastStartTime nullableScanTime `gorm:"column:last_start_time"`
+	}
+
+	err := f.db.WithContext(ctx).Table("work_sessions").
+		Select("employee_id, MAX(start_time) AS last_start_time").
+		Where("deleted_at IS NULL").
+		Where("employee_id IN ?", employeeIDs).
+		Where("start_time < ?", before).
+		Where("COALESCE(review_notes, '') NOT LIKE ?", "%الإدخال اليدوي%").
+		Where("COALESCE(notes, '') NOT LIKE ?", "%إدخال يدوي%").
+		Group("employee_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	for _, r := range rows {
+		if r.EmployeeID != uuid.Nil && r.LastStartTime.Valid {
+			result[r.EmployeeID] = r.LastStartTime.Time
+		}
+	}
+	return result, nil
 }

@@ -48,6 +48,14 @@ func (s *adminService) ChangePassword(ctx context.Context, id uuid.UUID, oldPass
 	if err := s.repo.Update(ctx, admin); err != nil {
 		return err
 	}
+	if s.empRepo != nil && admin.EmployeeID != nil && *admin.EmployeeID != uuid.Nil {
+		if targetEmp, empErr := s.empRepo.FindByID(ctx, *admin.EmployeeID); empErr == nil && targetEmp != nil {
+			targetEmp.PasswordHash = admin.Password
+			targetEmp.MustChangePassword = false
+			targetEmp.PasswordChangedAt = &now
+			_ = s.empRepo.Update(ctx, targetEmp)
+		}
+	}
 	middleware.InvalidateAuthCache(admin.ID)
 	if admin.EmployeeID != nil {
 		middleware.InvalidateAuthCache(*admin.EmployeeID)
@@ -66,6 +74,9 @@ func (s *adminService) PromoteEmployee(ctx context.Context, actor *AdminActor, r
 		return nil, errors.New("الدور الوظيفي مطلوب")
 	}
 	if err := validateRoleAndPermsAssignment(actor, req.Role, req.Permissions); err != nil {
+		return nil, err
+	}
+	if err := s.validateRoleIDAssignment(ctx, actor, req.RoleID); err != nil {
 		return nil, err
 	}
 
@@ -130,7 +141,7 @@ func (s *adminService) PromoteEmployee(ctx context.Context, actor *AdminActor, r
 		if !actor.IsGlobal && !actor.AllowsBranch(admin.BranchID) {
 			return nil, ErrCrossBranchForbidden
 		}
-		if !actor.IsExecutive && isExecutiveRoleName(admin.Role) {
+		if !actor.IsExecutive && (isExecutiveRoleName(admin.Role) || (admin.RoleObj != nil && isExecutiveRoleName(admin.RoleObj.Name))) {
 			return nil, ErrInsufficientPrivilege
 		}
 		admin.Role = req.Role

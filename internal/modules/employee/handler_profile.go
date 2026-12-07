@@ -1,6 +1,7 @@
 package employee
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -318,15 +319,6 @@ func (h *EmployeeHandler) GetEmployeeRoute(c *gin.Context) {
 }
 
 func extractRealClientIP(c *gin.Context) string {
-	if cf := strings.TrimSpace(c.GetHeader("CF-Connecting-IP")); cf != "" {
-		return cf
-	}
-	if xff := strings.TrimSpace(c.GetHeader("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
-			return strings.TrimSpace(parts[0])
-		}
-	}
 	return strings.TrimSpace(c.ClientIP())
 }
 
@@ -408,6 +400,23 @@ func (h *EmployeeHandler) ResetPassword(c *gin.Context) {
 	}
 	if !scope.AllowsBranch(existingEmp.BranchID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "لا تملك صلاحية تعديل موظف في فرع آخر"})
+		return
+	}
+
+	callerRole := strings.TrimSpace(c.GetString("admin_role"))
+	if callerRole == "" {
+		callerRole = scope.Role
+	}
+	if err := h.svc.CheckPasswordResetAllowed(c.Request.Context(), id, callerRole); err != nil {
+		if errors.Is(err, ErrResetPasswordForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, ErrEmployeeNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 

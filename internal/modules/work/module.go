@@ -1,6 +1,8 @@
 package work
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
@@ -40,7 +42,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/work/sessions/:id", m.Handler.GetSessionByID)
 	rg.GET("/work/active", m.Handler.GetActiveSession)
 	rg.GET("/work/last-km", m.Handler.GetLastKM)
-	rg.POST("/work/scan-plate", m.Handler.ScanPlate)
+	rg.POST("/work/scan-plate", middleware.UserRateLimiter(20, time.Minute), m.Handler.ScanPlate)
 	rg.POST("/work/plate-feedback", m.Handler.PlateFeedback)
 	rg.GET("/work/today-count", m.Handler.TodayCount)
 	rg.GET("/work/check-oil", m.Handler.CheckOilChange)

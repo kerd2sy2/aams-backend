@@ -104,6 +104,42 @@ func generateRandomPasswordHex(numBytes int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+func (s *adminService) validateRoleIDAssignment(ctx context.Context, actor *AdminActor, roleID *uuid.UUID) error {
+	if roleID == nil || *roleID == uuid.Nil {
+		return nil
+	}
+	role, err := s.repo.FindRoleByID(ctx, *roleID)
+	if err != nil || role == nil {
+		return ErrRoleNotFound
+	}
+	var rolePerms []string
+	if strings.TrimSpace(role.Permissions) != "" {
+		if unmarshalErr := json.Unmarshal([]byte(role.Permissions), &rolePerms); unmarshalErr != nil {
+			if actor == nil || !actor.IsExecutive {
+				return ErrInsufficientPrivilege
+			}
+		}
+	}
+	return validateRoleAndPermsAssignment(actor, role.Name, rolePerms)
+}
+
+func (s *adminService) validateLinkedEmployeeBranch(ctx context.Context, actor *AdminActor, empID *uuid.UUID) error {
+	if empID == nil || *empID == uuid.Nil || actor.IsGlobal {
+		return nil
+	}
+	if s.empRepo == nil {
+		return ErrCrossBranchForbidden
+	}
+	targetEmp, empErr := s.empRepo.FindByID(ctx, *empID)
+	if empErr != nil || targetEmp == nil {
+		return errors.New("الموظف غير موجود")
+	}
+	if !actor.AllowsBranch(targetEmp.BranchID) {
+		return ErrCrossBranchForbidden
+	}
+	return nil
+}
+
 func (s *adminService) Create(ctx context.Context, actor *AdminActor, req CreateAdminRequest) (*Admin, error) {
 	if actor == nil {
 		return nil, ErrUnauthorized
@@ -117,6 +153,12 @@ func (s *adminService) Create(ctx context.Context, actor *AdminActor, req Create
 		roleToAssign = "ADMIN"
 	}
 	if err := validateRoleAndPermsAssignment(actor, roleToAssign, req.Permissions); err != nil {
+		return nil, err
+	}
+	if err := s.validateRoleIDAssignment(ctx, actor, req.RoleID); err != nil {
+		return nil, err
+	}
+	if err := s.validateLinkedEmployeeBranch(ctx, actor, req.EmployeeID); err != nil {
 		return nil, err
 	}
 
@@ -182,7 +224,7 @@ func (s *adminService) Update(ctx context.Context, actor *AdminActor, id uuid.UU
 	if !actor.IsGlobal && !actor.AllowsBranch(admin.BranchID) {
 		return nil, ErrCrossBranchForbidden
 	}
-	if !actor.IsExecutive && isExecutiveRoleName(admin.Role) {
+	if !actor.IsExecutive && (isExecutiveRoleName(admin.Role) || (admin.RoleObj != nil && isExecutiveRoleName(admin.RoleObj.Name))) {
 		return nil, ErrInsufficientPrivilege
 	}
 	if strings.EqualFold(strings.TrimSpace(req.Role), "SUPER_ADMIN") ||
@@ -198,6 +240,12 @@ func (s *adminService) Update(ctx context.Context, actor *AdminActor, id uuid.UU
 			return nil, err
 		}
 	}
+	if err := s.validateRoleIDAssignment(ctx, actor, req.RoleID); err != nil {
+		return nil, err
+	}
+	if req.PermissionsConfigured != nil && !*req.PermissionsConfigured && !actor.IsExecutive {
+		return nil, ErrInsufficientPrivilege
+	}
 	if !actor.IsGlobal {
 		if req.ClearBranch {
 			return nil, ErrCrossBranchForbidden
@@ -205,6 +253,9 @@ func (s *adminService) Update(ctx context.Context, actor *AdminActor, id uuid.UU
 		if req.BranchID != nil && *req.BranchID != uuid.Nil && !actor.AllowsBranch(req.BranchID) {
 			return nil, ErrCrossBranchForbidden
 		}
+	}
+	if err := s.validateLinkedEmployeeBranch(ctx, actor, req.EmployeeID); err != nil {
+		return nil, err
 	}
 
 	if req.Name != "" {
@@ -274,25 +325,27 @@ func (s *adminService) Update(ctx context.Context, actor *AdminActor, id uuid.UU
 	// Bidirectional sync strictly via explicit admin.EmployeeID (never mutable Phone)
 	if s.empRepo != nil && admin.EmployeeID != nil && *admin.EmployeeID != uuid.Nil {
 		if targetEmp, empErr := s.empRepo.FindByID(ctx, *admin.EmployeeID); empErr == nil && targetEmp != nil {
-			if req.Role != "" {
-				targetEmp.JobRole = req.Role
+			if actor.IsGlobal || actor.AllowsBranch(targetEmp.BranchID) {
+				if req.Role != "" {
+					targetEmp.JobRole = req.Role
+				}
+				if req.RoleID != nil {
+					targetEmp.RoleID = req.RoleID
+				}
+				if req.Permissions != nil {
+					targetEmp.Permissions = admin.Permissions
+				}
+				if req.BranchID != nil || req.ClearBranch {
+					targetEmp.BranchID = admin.BranchID
+				}
+				if req.Password != "" && admin.Password != "" {
+					now := time.Now().UTC()
+					targetEmp.PasswordHash = admin.Password
+					targetEmp.PasswordChangedAt = &now
+				}
+				_ = s.empRepo.Update(ctx, targetEmp)
+				middleware.InvalidateAuthCache(targetEmp.ID)
 			}
-			if req.RoleID != nil {
-				targetEmp.RoleID = req.RoleID
-			}
-			if req.Permissions != nil {
-				targetEmp.Permissions = admin.Permissions
-			}
-			if req.BranchID != nil || req.ClearBranch {
-				targetEmp.BranchID = admin.BranchID
-			}
-			if req.Password != "" && admin.Password != "" {
-				now := time.Now().UTC()
-				targetEmp.PasswordHash = admin.Password
-				targetEmp.PasswordChangedAt = &now
-			}
-			_ = s.empRepo.Update(ctx, targetEmp)
-			middleware.InvalidateAuthCache(targetEmp.ID)
 		}
 	}
 

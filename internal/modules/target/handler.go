@@ -49,6 +49,16 @@ func NewTargetHandler(targetService TargetService, excelImportService ExcelImpor
 
 // PreviewExcelImport parses uploaded excel and returns stats & duplicate analysis
 func (h *TargetHandler) PreviewExcelImport(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح باستيراد شيتات التارچت إلا للإدارة العامة"})
+		return
+	}
+
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "يرجى اختيار ملف إكسل بصيغة .xlsx (Excel file is required)"})
@@ -90,6 +100,16 @@ func (h *TargetHandler) PreviewExcelImport(c *gin.Context) {
 
 // ConfirmExcelImport saves the verified preview rows to PostgreSQL
 func (h *TargetHandler) ConfirmExcelImport(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بتأكيد استيراد شيتات التارچت إلا للإدارة العامة"})
+		return
+	}
+
 	var req ConfirmImportRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات الطلب غير صالحة"})
@@ -184,8 +204,8 @@ func (h *TargetHandler) ResolveAlert(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "التنبيه غير موجود"})
 			return
 		}
-		if alert.Identifier != nil && alert.Identifier.Branch != "" && !strings.EqualFold(strings.TrimSpace(alert.Identifier.Branch), branchName) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: التنبيه تابع لفرع آخر"})
+		if alert.Identifier == nil || strings.TrimSpace(alert.Identifier.Branch) == "" || !strings.EqualFold(strings.TrimSpace(alert.Identifier.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: التنبيه تابع لفرع آخر أو غير مصنف لفرع"})
 			return
 		}
 	}
@@ -226,6 +246,16 @@ func (h *TargetHandler) GetTargetSettings(c *gin.Context) {
 
 // UpdateTargetSettings updates default target settings (Admin only)
 func (h *TargetHandler) UpdateTargetSettings(c *gin.Context) {
+	scope, scopeErr := middleware.ResolveBranchScope(c)
+	if scopeErr != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
+		return
+	}
+	if !scope.IsGlobal {
+		c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح بتعديل إعدادات التارچت العامة إلا للإدارة العامة"})
+		return
+	}
+
 	var body struct {
 		DefaultMonthlyTarget int `json:"default_monthly_target"`
 		DefaultDailyTarget   int `json:"default_daily_target"`

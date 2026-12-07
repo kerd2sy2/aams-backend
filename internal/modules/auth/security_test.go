@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -16,6 +17,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"delivery-backend/internal/domain"
+	sharedRepo "delivery-backend/internal/repository"
 	"delivery-backend/pkg/config"
 	"delivery-backend/pkg/jwt"
 )
@@ -214,6 +216,103 @@ func TestChangePasswordAndLast4LoginFallbackRemoved(t *testing.T) {
 	}
 }
 
+func TestEmployeeDefaultPhoneLast4InvalidatedAfterCustomPassword(t *testing.T) {
+	db := setupAuthTestDB(t)
+	adminRepo, _, _, branchRepo := NewAuthRepository(db)
+	adminSvc := NewAdminService(adminRepo)
+	cfg := &config.Config{
+		JWTSecret:        "test-access-secret-32-chars-minimum",
+		JWTRefreshSecret: "test-refresh-secret-32-chars-minimum",
+	}
+	authSvc := NewAuthService(adminRepo, branchRepo, cfg)
+
+	// 1. Employee who has NEVER set a custom password (PasswordHash == "" && PasswordChangedAt == nil)
+	empID := uuid.New()
+	if err := db.Create(&domain.Employee{
+		ID:                 empID,
+		Name:               "Default Pass Driver",
+		NationalID:         "2100000001",
+		Phone:              "0501234567",
+		JobRole:            "DRIVER",
+		PasswordHash:       "",
+		MustChangePassword: true,
+	}).Error; err != nil {
+		t.Fatalf("create employee failed: %v", err)
+	}
+
+	// Default last 4 digits of phone ("4567") MUST succeed when no custom password is set
+	if resp, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0501234567", Password: "4567"}); err != nil || resp == nil || resp.AccessToken == "" {
+		t.Fatalf("expected default last-4 phone password to succeed before custom password is set, got err=%v", err)
+	}
+	// Wrong password MUST fail
+	if _, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0501234567", Password: "9999"}); err == nil {
+		t.Fatalf("expected wrong password to fail")
+	}
+
+	// 2. User sets a custom password ("7890")
+	customHash, err := bcrypt.GenerateFromPassword([]byte("7890"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("bcrypt failed: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := db.Model(&domain.Employee{}).Where("id = ?", empID).Updates(map[string]interface{}{
+		"password_hash":        string(customHash),
+		"must_change_password": false,
+		"password_changed_at":  &now,
+	}).Error; err != nil {
+		t.Fatalf("update employee custom password failed: %v", err)
+	}
+
+	// Custom password MUST succeed
+	if resp, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0501234567", Password: "7890"}); err != nil || resp == nil || resp.AccessToken == "" {
+		t.Fatalf("expected custom password to succeed, got err=%v", err)
+	}
+	// Default last 4 digits of phone ("4567") MUST now be STRICTLY REJECTED
+	if _, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0501234567", Password: "4567"}); err == nil {
+		t.Fatalf("expected default last-4 phone password to be rejected after custom password is set")
+	}
+
+	// 3. Linked Admin + Employee: changing admin password invalidates stale linked-employee password hash
+	linkedEmpID := uuid.New()
+	oldDefaultHash, _ := bcrypt.GenerateFromPassword([]byte("6789"), bcrypt.DefaultCost)
+	if err := db.Create(&domain.Employee{
+		ID:           linkedEmpID,
+		Name:         "Linked Supervisor",
+		NationalID:   "2100000002",
+		Phone:        "0505556789",
+		JobRole:      "SUPERVISOR",
+		PasswordHash: string(oldDefaultHash),
+	}).Error; err != nil {
+		t.Fatalf("create linked employee failed: %v", err)
+	}
+	linkedAdmID := uuid.New()
+	if err := db.Create(&Admin{
+		ID:                 linkedAdmID,
+		Name:               "Linked Supervisor",
+		Email:              "linked.sup@test.com",
+		Username:           "linked_sup",
+		Phone:              "0505556789",
+		Password:           string(oldDefaultHash),
+		Role:               "SUPERVISOR",
+		EmployeeID:         &linkedEmpID,
+		MustChangePassword: true,
+	}).Error; err != nil {
+		t.Fatalf("create linked admin failed: %v", err)
+	}
+
+	if err := adminSvc.ChangePassword(context.Background(), linkedAdmID, "", "CustomSup99!"); err != nil {
+		t.Fatalf("linked admin ChangePassword failed: %v", err)
+	}
+	// New custom password MUST succeed
+	if resp, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0505556789", Password: "CustomSup99!"}); err != nil || resp == nil || resp.AccessToken == "" {
+		t.Fatalf("expected new custom password to succeed for linked admin, got err=%v", err)
+	}
+	// Old default last-4 password ("6789") MUST be strictly rejected (no stale linked-employee fallback)
+	if _, err := authSvc.Login(context.Background(), LoginRequest{Phone: "0505556789", Password: "6789"}); err == nil {
+		t.Fatalf("expected stale linked-employee default password to be rejected after admin changed password")
+	}
+}
+
 func TestOTPHandler_BranchIsolation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := setupAuthTestDB(t)
@@ -251,5 +350,159 @@ func TestOTPHandler_BranchIsolation(t *testing.T) {
 		var body map[string]interface{}
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		t.Fatalf("expected 403 for cross-branch CancelOTP, got %d (%v)", w.Code, body)
+	}
+}
+
+func TestC1_H1_RoleIDPrivilegeEscalation_PermissionsConfiguredReset_CrossBranchEmployeeID(t *testing.T) {
+	db := setupAuthTestDB(t)
+	adminRepo, _, _, _ := NewAuthRepository(db)
+	empRepo := sharedRepo.NewEmployeeRepository(db)
+	adminSvc := NewAdminService(adminRepo, empRepo)
+
+	branchA := uuid.New()
+	branchB := uuid.New()
+	db.Create(&Branch{ID: branchA, Name: "Branch A"})
+	db.Create(&Branch{ID: branchB, Name: "Branch B"})
+
+	ownerRole := &Role{ID: uuid.New(), Name: "OWNER", DisplayName: "Owner", Permissions: `["*"]`, IsSystem: true}
+	superRole := &Role{ID: uuid.New(), Name: "SUPER_ADMIN", DisplayName: "Super Admin", Permissions: `["*"]`, IsSystem: true}
+	wildRole := &Role{ID: uuid.New(), Name: "CUSTOM_WILD", DisplayName: "Wild", Permissions: `["*"]`, IsSystem: false}
+	db.Create(ownerRole)
+	db.Create(superRole)
+	db.Create(wildRole)
+
+	branchAdminActor := &AdminActor{
+		ID:          uuid.New(),
+		Role:        "ADMIN",
+		BranchID:    &branchA,
+		IsGlobal:    false,
+		IsExecutive: false,
+	}
+
+	ownAdmin := &Admin{
+		ID:                    uuid.New(),
+		Name:                  "Branch A Sup",
+		Email:                 "supa_c1@test.com",
+		Username:              "supa_c1",
+		Password:              "hashed",
+		Role:                  "SUPERVISOR",
+		BranchID:              &branchA,
+		PermissionsConfigured: true,
+	}
+	db.Create(ownAdmin)
+
+	// C1: Non-executive cannot escalate via role_id in Create, Update, or PromoteEmployee
+	for _, rID := range []uuid.UUID{ownerRole.ID, superRole.ID, wildRole.ID} {
+		idCopy := rID
+		if _, err := adminSvc.Create(context.Background(), branchAdminActor, CreateAdminRequest{
+			Name:     "Esc",
+			Email:    uuid.NewString() + "@test.com",
+			Username: "esc_" + uuid.NewString()[:8],
+			Password: "StrongPass123!",
+			Role:     "SUPERVISOR",
+			RoleID:   &idCopy,
+			BranchID: &branchA,
+		}); err == nil {
+			t.Fatalf("expected Create with privileged role_id %s to fail", idCopy)
+		}
+		if _, err := adminSvc.Update(context.Background(), branchAdminActor, ownAdmin.ID, UpdateAdminRequest{
+			RoleID: &idCopy,
+		}); err == nil {
+			t.Fatalf("expected Update with privileged role_id %s to fail", idCopy)
+		}
+	}
+
+	empA := &domain.Employee{ID: uuid.New(), Name: "Emp A", NationalID: "2111111111", Phone: "0501111111", BranchID: &branchA}
+	empB := &domain.Employee{ID: uuid.New(), Name: "Emp B", NationalID: "2222222222", Phone: "0502222222", BranchID: &branchB, PasswordHash: "orig_hash"}
+	db.Create(empA)
+	db.Create(empB)
+
+	if _, err := adminSvc.PromoteEmployee(context.Background(), branchAdminActor, PromoteEmployeeRequest{
+		EmployeeID: empA.ID,
+		Role:       "SUPERVISOR",
+		RoleID:     &ownerRole.ID,
+		BranchID:   &branchA,
+	}); err == nil {
+		t.Fatalf("expected PromoteEmployee with OWNER role_id to fail")
+	}
+
+	// C1: Non-executive cannot reset permissions_configured to false
+	falseVal := false
+	if _, err := adminSvc.Update(context.Background(), branchAdminActor, ownAdmin.ID, UpdateAdminRequest{
+		PermissionsConfigured: &falseVal,
+	}); err == nil {
+		t.Fatalf("expected Update clearing permissions_configured to false by non-executive to fail")
+	}
+
+	// H1: Branch-scoped admin cannot link req.EmployeeID from another branch and overwrite their password
+	if _, err := adminSvc.Update(context.Background(), branchAdminActor, ownAdmin.ID, UpdateAdminRequest{
+		EmployeeID: &empB.ID,
+		Password:   "TakeoverPass123!",
+	}); err == nil {
+		t.Fatalf("expected Update with cross-branch employee_id to fail")
+	}
+	var reloadedEmpB domain.Employee
+	db.First(&reloadedEmpB, "id = ?", empB.ID)
+	if reloadedEmpB.PasswordHash != "orig_hash" {
+		t.Fatalf("cross-branch employee password was mutated!")
+	}
+}
+
+func TestM2_BranchHandler_BranchScopeEnforcement(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupAuthTestDB(t)
+	_, _, _, branchRepo := NewAuthRepository(db)
+	branchSvc := NewBranchService(branchRepo)
+	h := NewBranchHandler(branchSvc)
+
+	branchA := uuid.New()
+	branchB := uuid.New()
+	db.Create(&Branch{ID: branchA, Name: "Branch A"})
+	db.Create(&Branch{ID: branchB, Name: "Branch B"})
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("admin_role", "ADMIN")
+		c.Set("branch_id", &branchA)
+		c.Set("admin", &domain.Admin{ID: uuid.New(), Role: "ADMIN", BranchID: &branchA})
+		c.Next()
+	})
+	r.POST("/branches", h.Create)
+	r.PUT("/branches/:id", h.Update)
+	r.DELETE("/branches/:id", h.Delete)
+
+	// Non-global cannot Create
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/branches", bytes.NewBufferString(`{"name":"New Branch"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-global Create branch, got %d", w1.Code)
+	}
+
+	// Non-global cannot Update another branch
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPut, "/branches/"+branchB.String(), bytes.NewBufferString(`{"name":"Hacked B"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-branch Update branch, got %d", w2.Code)
+	}
+
+	// Non-global CAN Update own branch
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPut, "/branches/"+branchA.String(), bytes.NewBufferString(`{"name":"Branch A Updated"}`))
+	req3.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("expected 200 for own-branch Update, got %d (%s)", w3.Code, w3.Body.String())
+	}
+
+	// Non-global cannot Delete branch
+	w4 := httptest.NewRecorder()
+	req4 := httptest.NewRequest(http.MethodDelete, "/branches/"+branchA.String(), nil)
+	r.ServeHTTP(w4, req4)
+	if w4.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-global Delete branch, got %d", w4.Code)
 	}
 }

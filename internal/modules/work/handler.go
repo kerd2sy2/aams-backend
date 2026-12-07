@@ -217,17 +217,14 @@ func (h *WorkHandler) GetSessionByID(c *gin.Context) {
 
 	// Strict IDOR Check: Regular employees can only view their own shift; branch-scoped supervisors only their own branch
 	role := strings.ToUpper(c.GetString("admin_role"))
-	isSupervisorOrAdmin := role == "SUPERVISOR" || role == "ADMIN" || role == "SUPER_ADMIN" || role == "OWNER" || role == "GENERAL_MANAGER" || role == "OPERATIONS_MANAGER"
+	isSupervisorOrAdmin := isSupervisorOrAdminRole(role)
 	if !isSupervisorOrAdmin {
-		if isEmp, _ := c.Get("is_employee"); isEmp == true {
-			if authEmpID, exists := c.Get("employee_id"); exists {
-				if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
-					if session.EmployeeID == nil || *session.EmployeeID != aUUID {
-						c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: لا يمكنك عرض تفاصيل شفت موظف آخر"})
-						return
-					}
-				}
-			}
+		isEmp, _ := c.Get("is_employee")
+		authEmpID, exists := c.Get("employee_id")
+		aUUID, ok := authEmpID.(uuid.UUID)
+		if isEmp != true || !exists || !ok || aUUID == uuid.Nil || session.EmployeeID == nil || *session.EmployeeID != aUUID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: لا يمكنك عرض تفاصيل شفت موظف آخر"})
+			return
 		}
 	} else {
 		scope, scopeErr := middleware.ResolveBranchScope(c)
@@ -235,7 +232,11 @@ func (h *WorkHandler) GetSessionByID(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
 			return
 		}
-		if !scope.IsGlobal && session.EmployeeID != nil {
+		if !scope.IsGlobal {
+			if session.EmployeeID == nil {
+				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: لا يمكنك عرض شفت غير مرتبط بفرعك"})
+				return
+			}
 			empBranchID := h.svc.GetEmployeeBranchID(c.Request.Context(), *session.EmployeeID)
 			if !scope.AllowsBranch(empBranchID) {
 				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: لا يمكنك عرض شفت لفرع آخر"})

@@ -45,6 +45,7 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 		IsOdometerBroken  bool       `gorm:"column:is_odometer_broken"`
 		RegistrationImage string     `gorm:"column:registration_image"`
 		Status            string     `gorm:"column:status"`
+		BranchID          *uuid.UUID `gorm:"column:branch_id"`
 	}
 
 	likeOp := "LIKE"
@@ -80,6 +81,7 @@ func (v *gormVehicleAdapter) GetVehicleInfo(ctx context.Context, plateNumber str
 		IsOdometerBroken:  row.IsOdometerBroken,
 		RegistrationImage: row.RegistrationImage,
 		Status:            row.Status,
+		BranchID:          row.BranchID,
 	}, nil
 }
 
@@ -132,6 +134,7 @@ func (v *gormVehicleAdapter) EnsureVehicleExists(ctx context.Context, plateNumbe
 		CurrentKM:       startKM,
 		LastOilChangeKM: startKM,
 		Status:          "IN_USE",
+		BranchID:        branchID,
 	}, nil
 }
 

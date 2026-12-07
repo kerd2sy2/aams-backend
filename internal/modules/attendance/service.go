@@ -2,6 +2,7 @@ package attendance
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -16,13 +17,17 @@ type AttendanceStatusDTO struct {
 }
 
 type EmployeeInfo struct {
-	ID          uuid.UUID
-	Name        string
-	KeyNumber   string
-	NationalID  string
-	BranchID    *uuid.UUID
-	BranchName  string
-	VehicleType string
+	ID              uuid.UUID
+	Name            string
+	KeyNumber       string
+	NationalID      string
+	BranchID        *uuid.UUID
+	BranchName      string
+	VehicleType     string
+	Shift           string
+	ApplicationType string
+	AssignedApps    string
+	WorkStatus      string
 }
 
 type DailyWorkActivity struct {
@@ -39,6 +44,7 @@ type EmployeeFinder interface {
 	FindAllEmployees(ctx context.Context, branchID *uuid.UUID) ([]EmployeeInfo, error)
 	FindEmployeeByID(ctx context.Context, id uuid.UUID) (*EmployeeInfo, error)
 	FindDailyWorkActivity(ctx context.Context, date string, branchID *uuid.UUID) (map[uuid.UUID]*DailyWorkActivity, error)
+	FindLastShiftStartsBefore(ctx context.Context, employeeIDs []uuid.UUID, before time.Time) (map[uuid.UUID]time.Time, error)
 }
 
 type AttendanceService interface {
@@ -52,13 +58,22 @@ type AttendanceService interface {
 type attendanceService struct {
 	repo           AttendanceRepository
 	employeeFinder EmployeeFinder
+	nowFunc        func() time.Time
 }
 
 func NewAttendanceService(repo AttendanceRepository, employeeFinder EmployeeFinder) AttendanceService {
 	return &attendanceService{
 		repo:           repo,
 		employeeFinder: employeeFinder,
+		nowFunc:        time.Now,
 	}
+}
+
+func (s *attendanceService) now() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
 }
 
 func (s *attendanceService) GetEmployeeBranchID(ctx context.Context, employeeID uuid.UUID) (*uuid.UUID, error) {
@@ -86,11 +101,16 @@ func normalizeMonthYM(raw string) (string, error) {
 }
 
 func normalizeDateYMD(raw string) (string, error) {
+	return normalizeDateYMDWithNow(raw, time.Now())
+}
+
+func normalizeDateYMDWithNow(raw string, now time.Time) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
-		nowRiyadh := time.Now().In(riyadh)
-		if nowRiyadh.Hour() < 10 {
+		nowRiyadh := now.In(riyadh)
+		// Operational day switches at 06:00 AM Asia/Riyadh
+		if nowRiyadh.Hour() < 6 {
 			nowRiyadh = nowRiyadh.AddDate(0, 0, -1)
 		}
 		return nowRiyadh.Format("2006-01-02"), nil
@@ -147,12 +167,117 @@ func (s *attendanceService) GetEmployeeMonthAttendance(ctx context.Context, empl
 	return out, nil
 }
 
+func normalizeAssignedAppKey(rawKey string) string {
+	k := strings.ToLower(strings.TrimSpace(rawKey))
+	if k == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(k, "keeta") || strings.Contains(k, "كيتا") || strings.Contains(k, "كينتا"):
+		return "KEETA"
+	case strings.Contains(k, "ninja") || strings.Contains(k, "نينجا"):
+		return "NINJA"
+	case strings.Contains(k, "hunger") || strings.Contains(k, "هنجر") || strings.Contains(k, "هنقر"):
+		return "HUNGER"
+	default:
+		return strings.ToUpper(k)
+	}
+}
+
+func isFlexibleOrKeeta(emp EmployeeInfo) bool {
+	if strings.EqualFold(strings.TrimSpace(emp.Shift), "flexible") {
+		return true
+	}
+
+	rawAssigned := strings.TrimSpace(emp.AssignedApps)
+	if rawAssigned != "" {
+		var assigned map[string]string
+		if err := json.Unmarshal([]byte(rawAssigned), &assigned); err == nil {
+			hasKeeta := false
+			hasOtherApp := false
+			for k, v := range assigned {
+				if strings.TrimSpace(v) == "" {
+					continue
+				}
+				nk := normalizeAssignedAppKey(k)
+				if nk == "" {
+					continue
+				}
+				if nk == "KEETA" {
+					hasKeeta = true
+				} else {
+					hasOtherApp = true
+				}
+			}
+			if hasKeeta || hasOtherApp {
+				return hasKeeta && !hasOtherApp
+			}
+		}
+	}
+
+	appType := strings.ToLower(strings.TrimSpace(emp.ApplicationType))
+	return strings.Contains(appType, "keeta") || strings.Contains(appType, "كيتا") || strings.Contains(appType, "كينتا")
+}
+
+func normalizeShiftValue(rawShift string, isFlexible bool) string {
+	if isFlexible {
+		return "flexible"
+	}
+	s := strings.ToLower(strings.TrimSpace(rawShift))
+	if s == "evening" || s == "night" {
+		return "evening"
+	}
+	return "morning"
+}
+
+func computeShiftCutoff(opDate time.Time, shift string, isFlexible bool, lastStart *time.Time) *time.Time {
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	d := opDate.In(riyadh)
+
+	if isFlexible || strings.EqualFold(strings.TrimSpace(shift), "flexible") {
+		if lastStart == nil || lastStart.IsZero() {
+			return nil
+		}
+		ls := lastStart.In(riyadh)
+		h, m, sec := ls.Hour(), ls.Minute(), ls.Second()
+		expectedStart := time.Date(d.Year(), d.Month(), d.Day(), h, m, sec, 0, riyadh)
+		if h < 4 || (h == 4 && m < 30) {
+			expectedStart = expectedStart.AddDate(0, 0, 1)
+		}
+		cutoff := expectedStart.Add(8 * time.Hour)
+		return &cutoff
+	}
+
+	s := strings.ToLower(strings.TrimSpace(shift))
+	if s == "evening" || s == "night" {
+		// Evening shift (12:00 PM + 8h grace = 20:00 Riyadh)
+		cutoff := time.Date(d.Year(), d.Month(), d.Day(), 20, 0, 0, 0, riyadh)
+		return &cutoff
+	}
+
+	// Morning shift (06:00 AM + 8h grace = 14:00 Riyadh)
+	cutoff := time.Date(d.Year(), d.Month(), d.Day(), 14, 0, 0, 0, riyadh)
+	return &cutoff
+}
+
 func (s *attendanceService) GetAttendance(ctx context.Context, date string, branchID *uuid.UUID) ([]AttendanceInfo, error) {
-	cleanDate, err := normalizeDateYMD(date)
+	now := s.now()
+	cleanDate, err := normalizeDateYMDWithNow(date, now)
 	if err != nil {
 		return nil, err
 	}
 	date = cleanDate
+
+	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
+	nowRiyadh := now.In(riyadh)
+	todayOpDate, _ := normalizeDateYMDWithNow("", now)
+	isTodayOpDate := date == todayOpDate
+	isFutureOpDate := date > todayOpDate
+
+	opDate, err := time.ParseInLocation("2006-01-02", date, riyadh)
+	if err != nil {
+		return nil, ErrInvalidDate
+	}
 
 	emps, err := s.employeeFinder.FindAllEmployees(ctx, branchID)
 	if err != nil {
@@ -169,6 +294,23 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		activityMap = make(map[uuid.UUID]*DailyWorkActivity)
 	}
 
+	flexibleMap := make(map[uuid.UUID]bool, len(emps))
+	flexibleIDs := make([]uuid.UUID, 0)
+	for _, emp := range emps {
+		if isFlexibleOrKeeta(emp) {
+			flexibleMap[emp.ID] = true
+			flexibleIDs = append(flexibleIDs, emp.ID)
+		}
+	}
+
+	var lastStartMap map[uuid.UUID]time.Time
+	if isTodayOpDate && len(flexibleIDs) > 0 {
+		opDayStart := time.Date(opDate.Year(), opDate.Month(), opDate.Day(), 4, 30, 0, 0, riyadh)
+		if fetched, fetchErr := s.employeeFinder.FindLastShiftStartsBefore(ctx, flexibleIDs, opDayStart); fetchErr == nil {
+			lastStartMap = fetched
+		}
+	}
+
 	recordMap := make(map[uuid.UUID]*Attendance)
 	for i := range existingRecords {
 		recordMap[existingRecords[i].EmployeeID] = &existingRecords[i]
@@ -178,14 +320,41 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 	result := make([]AttendanceInfo, 0, len(emps))
 	for _, emp := range emps {
 		seenEmp[emp.ID] = true
+		isFlex := flexibleMap[emp.ID]
+		shiftVal := normalizeShiftValue(emp.Shift, isFlex)
+
+		var lastStart *time.Time
+		if isFlex && lastStartMap != nil {
+			if ls, ok := lastStartMap[emp.ID]; ok && !ls.IsZero() {
+				lsCopy := ls
+				lastStart = &lsCopy
+			}
+		}
+
+		cutoffAt := computeShiftCutoff(opDate, shiftVal, isFlex, lastStart)
+
+		defaultStatus := "absent"
+		if isFutureOpDate {
+			defaultStatus = "pending_shift"
+		} else if isTodayOpDate {
+			if cutoffAt == nil || nowRiyadh.Before(*cutoffAt) {
+				defaultStatus = "pending_shift"
+			}
+		}
+
 		info := AttendanceInfo{
-			EmployeeID:   emp.ID,
-			EmployeeName: emp.Name,
-			KeyNumber:    emp.KeyNumber,
-			NationalID:   emp.NationalID,
-			BranchName:   emp.BranchName,
-			VehicleType:  emp.VehicleType,
-			Status:       "absent",
+			EmployeeID:       emp.ID,
+			EmployeeName:     emp.Name,
+			KeyNumber:        emp.KeyNumber,
+			NationalID:       emp.NationalID,
+			BranchName:       emp.BranchName,
+			VehicleType:      emp.VehicleType,
+			Shift:            shiftVal,
+			ApplicationType:  emp.ApplicationType,
+			IsFlexible:       isFlex,
+			LastShiftStartAt: lastStart,
+			CutoffAt:         cutoffAt,
+			Status:           defaultStatus,
 		}
 
 		act, hasActivity := activityMap[emp.ID]
@@ -209,6 +378,9 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		} else if hasActivity {
 			// Automatically mark present if the driver went out on a shift or had manual orders added
 			info.Status = "present"
+		} else if strings.EqualFold(strings.TrimSpace(emp.WorkStatus), "SICK_LEAVE") {
+			info.Status = "sick_with_report"
+			info.Note = "إجازة مرضية"
 		}
 
 		result = append(result, info)
@@ -226,23 +398,30 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 		if branchID != nil && *branchID != uuid.Nil && (emp.BranchID == nil || *emp.BranchID != *branchID) {
 			continue
 		}
+		isFlex := isFlexibleOrKeeta(*emp)
+		shiftVal := normalizeShiftValue(emp.Shift, isFlex)
+		cutoffAt := computeShiftCutoff(opDate, shiftVal, isFlex, nil)
 		sid := act.SessionID
 		st := act.StartTime
 		info := AttendanceInfo{
-			EmployeeID:     emp.ID,
-			EmployeeName:   emp.Name,
-			KeyNumber:      emp.KeyNumber,
-			NationalID:     emp.NationalID,
-			BranchName:     emp.BranchName,
-			VehicleType:    emp.VehicleType,
-			Status:         "present",
-			HasWorkSession: true,
-			IsManualEntry:  act.IsManualEntry,
-			OrdersCount:    act.OrdersCount,
-			SessionID:      &sid,
-			StartTime:      &st,
-			EndTime:        act.EndTime,
-			SessionStatus:  act.SessionStatus,
+			EmployeeID:      emp.ID,
+			EmployeeName:    emp.Name,
+			KeyNumber:       emp.KeyNumber,
+			NationalID:      emp.NationalID,
+			BranchName:      emp.BranchName,
+			VehicleType:     emp.VehicleType,
+			Shift:           shiftVal,
+			ApplicationType: emp.ApplicationType,
+			IsFlexible:      isFlex,
+			CutoffAt:        cutoffAt,
+			Status:          "present",
+			HasWorkSession:  true,
+			IsManualEntry:   act.IsManualEntry,
+			OrdersCount:     act.OrdersCount,
+			SessionID:       &sid,
+			StartTime:       &st,
+			EndTime:         act.EndTime,
+			SessionStatus:   act.SessionStatus,
 		}
 		if rec, ok := recordMap[empID]; ok {
 			info.Status = rec.Status
@@ -256,7 +435,7 @@ func (s *attendanceService) GetAttendance(ctx context.Context, date string, bran
 }
 
 func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.UUID, employeeID uuid.UUID, date string, status string, note string) (*AttendanceInfo, error) {
-	cleanDate, err := normalizeDateYMD(date)
+	cleanDate, err := normalizeDateYMDWithNow(date, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -278,15 +457,21 @@ func (s *attendanceService) ToggleAttendance(ctx context.Context, adminID uuid.U
 		return nil, err
 	}
 
+	isFlex := isFlexibleOrKeeta(*emp)
+	shiftVal := normalizeShiftValue(emp.Shift, isFlex)
+
 	return &AttendanceInfo{
-		EmployeeID:     emp.ID,
-		EmployeeName:   emp.Name,
-		KeyNumber:      emp.KeyNumber,
-		NationalID:     emp.NationalID,
-		BranchName:     emp.BranchName,
-		VehicleType:    emp.VehicleType,
-		Status:         status,
-		Note:           note,
-		IsManualStatus: true,
+		EmployeeID:      emp.ID,
+		EmployeeName:    emp.Name,
+		KeyNumber:       emp.KeyNumber,
+		NationalID:      emp.NationalID,
+		BranchName:      emp.BranchName,
+		VehicleType:     emp.VehicleType,
+		Shift:           shiftVal,
+		ApplicationType: emp.ApplicationType,
+		IsFlexible:      isFlex,
+		Status:          status,
+		Note:            note,
+		IsManualStatus:  true,
 	}, nil
 }

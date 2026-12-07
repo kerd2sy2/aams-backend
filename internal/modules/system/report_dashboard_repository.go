@@ -26,14 +26,14 @@ var (
 
 // getOperationalWindow returns the start and end of the operational business day shown on the dashboard.
 // Each operational day D spans [D 04:30 AM -> (D+1) 04:30 AM) Asia/Riyadh.
-// The dashboard keeps displaying yesterday's operational day until 10:00 AM Riyadh time,
+// The dashboard keeps displaying yesterday's operational day until 06:00 AM Riyadh time,
 // then switches to today's operational day (which already includes drivers who started >= 04:30 AM).
 func getOperationalWindow(t time.Time) (time.Time, time.Time) {
 	riyadh := time.FixedZone("Asia/Riyadh", 3*60*60)
 	now := t.In(riyadh)
 
 	targetDay := now
-	if now.Hour() < 10 {
+	if now.Hour() < 6 {
 		targetDay = now.AddDate(0, 0, -1)
 	}
 	start := time.Date(targetDay.Year(), targetDay.Month(), targetDay.Day(), 4, 30, 0, 0, riyadh)
@@ -42,10 +42,14 @@ func getOperationalWindow(t time.Time) (time.Time, time.Time) {
 }
 
 func (r *gormSystemRepository) GetDashboardStats(ctx context.Context, branchID *uuid.UUID) (*DashboardStatsResponse, error) {
-	cacheKey := "global"
+	startOfDay, _ := getOperationalWindow(time.Now())
+	opDateStr := startOfDay.Format("2006-01-02")
+
+	branchKey := "global"
 	if branchID != nil {
-		cacheKey = branchID.String()
+		branchKey = branchID.String()
 	}
+	cacheKey := branchKey + ":" + opDateStr
 
 	dashboardCacheMu.RLock()
 	if entry, ok := dashboardCache[cacheKey]; ok && time.Now().Before(entry.expiresAt) && entry.data != nil {
@@ -126,7 +130,7 @@ func (r *gormSystemRepository) computeDashboardStats(ctx context.Context, branch
 	empQuery.Count(&resp.TotalEmployees)
 	empQuery.Where("employees.is_working = ?", true).Count(&resp.ActiveEmployees)
 
-	// Sick drivers: either work_status = 'SICK_LEAVE' OR marked sick (sick / sick_with_report / sick_without_report) in today's attendance
+	// Excused / sick drivers: either work_status = 'SICK_LEAVE' OR marked excused / sick in today's attendance
 	noteLike := "LIKE"
 	if isPostgres {
 		noteLike = "ILIKE"
@@ -135,7 +139,7 @@ func (r *gormSystemRepository) computeDashboardStats(ctx context.Context, branch
 		Where("employees.deleted_at IS NULL").
 		Where(driverForceWhere).
 		Where(
-			"(UPPER(employees.work_status) = 'SICK_LEAVE' OR EXISTS (SELECT 1 FROM attendances a WHERE a.employee_id = employees.id AND a.date = ? AND (LOWER(a.status) LIKE 'sick%' OR (LOWER(a.status) <> 'present' AND (a.note "+noteLike+" '%مريض%' OR a.note "+noteLike+" '%مرض%')))))",
+			"(UPPER(employees.work_status) = 'SICK_LEAVE' OR EXISTS (SELECT 1 FROM attendances a WHERE a.employee_id = employees.id AND a.date = ? AND (LOWER(a.status) = 'excused' OR LOWER(a.status) LIKE 'sick%' OR (LOWER(a.status) <> 'present' AND (a.note "+noteLike+" '%مريض%' OR a.note "+noteLike+" '%مرض%')))))",
 			opDateStr,
 		)
 	if branchID != nil {

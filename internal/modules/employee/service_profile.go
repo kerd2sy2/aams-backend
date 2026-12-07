@@ -6,6 +6,9 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
+
+	"delivery-backend/pkg/middleware"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -281,7 +284,57 @@ func (s *employeeService) ChangePassword(ctx context.Context, id uuid.UUID, oldP
 		return err
 	}
 
-	return s.repo.UpdatePassword(ctx, id, string(hashed))
+	if err := s.repo.UpdatePassword(ctx, id, string(hashed)); err != nil {
+		return err
+	}
+	s.syncLinkedAdminPassword(ctx, id, string(hashed))
+	return nil
+}
+
+func isExecutiveResetCaller(role string) bool {
+	r := strings.ToUpper(strings.TrimSpace(role))
+	return r == "SUPER_ADMIN" || r == "SUPERADMIN" || r == "OWNER" || r == "GENERAL_MANAGER"
+}
+
+func isPrivilegedTargetRole(role string) bool {
+	r := strings.ToUpper(strings.TrimSpace(role))
+	return r == "ADMIN" || r == "SUPER_ADMIN" || r == "SUPERADMIN" || r == "OWNER" || r == "GENERAL_MANAGER" || r == "DEVELOPER"
+}
+
+func isProtectedDeveloperAccount(role, username, email string) bool {
+	r := strings.ToUpper(strings.TrimSpace(role))
+	return r == "SUPER_ADMIN" || r == "SUPERADMIN" ||
+		strings.EqualFold(strings.TrimSpace(username), "aams") ||
+		strings.EqualFold(strings.TrimSpace(email), "aams@aams-system.internal")
+}
+
+func (s *employeeService) CheckPasswordResetAllowed(ctx context.Context, id uuid.UUID, callerRole string) error {
+	emp, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return ErrEmployeeNotFound
+	}
+
+	callerIsExec := isExecutiveResetCaller(callerRole)
+	if !callerIsExec && (isPrivilegedTargetRole(emp.JobRole) || isPrivilegedTargetRole(emp.RoleName)) {
+		return ErrResetPasswordForbidden
+	}
+
+	if s.adminRepo != nil {
+		if linkedAdmin, findErr := s.adminRepo.FindByEmployeeID(ctx, id); findErr == nil && linkedAdmin != nil {
+			if isProtectedDeveloperAccount(linkedAdmin.Role, linkedAdmin.Username, linkedAdmin.Email) {
+				return ErrResetPasswordForbidden
+			}
+			if linkedAdmin.RoleObj != nil && isProtectedDeveloperAccount(linkedAdmin.RoleObj.Name, linkedAdmin.Username, linkedAdmin.Email) {
+				return ErrResetPasswordForbidden
+			}
+			if !callerIsExec {
+				if isPrivilegedTargetRole(linkedAdmin.Role) || (linkedAdmin.RoleObj != nil && isPrivilegedTargetRole(linkedAdmin.RoleObj.Name)) {
+					return ErrResetPasswordForbidden
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (s *employeeService) ResetPassword(ctx context.Context, id uuid.UUID, newPassword string) error {
@@ -298,7 +351,28 @@ func (s *employeeService) ResetPassword(ctx context.Context, id uuid.UUID, newPa
 		return err
 	}
 
-	return s.repo.UpdatePassword(ctx, id, string(hashed))
+	if err := s.repo.UpdatePassword(ctx, id, string(hashed)); err != nil {
+		return err
+	}
+	s.syncLinkedAdminPassword(ctx, id, string(hashed))
+	return nil
+}
+
+func (s *employeeService) syncLinkedAdminPassword(ctx context.Context, empID uuid.UUID, passwordHash string) {
+	if s.adminRepo == nil {
+		return
+	}
+	if linkedAdmin, findErr := s.adminRepo.FindByEmployeeID(ctx, empID); findErr == nil && linkedAdmin != nil {
+		if isProtectedDeveloperAccount(linkedAdmin.Role, linkedAdmin.Username, linkedAdmin.Email) {
+			return
+		}
+		now := time.Now().UTC()
+		linkedAdmin.Password = passwordHash
+		linkedAdmin.MustChangePassword = false
+		linkedAdmin.PasswordChangedAt = &now
+		_ = s.adminRepo.Update(ctx, linkedAdmin)
+		middleware.InvalidateAuthCache(linkedAdmin.ID)
+	}
 }
 
 func maskIDForLog(id string) string {

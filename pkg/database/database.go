@@ -57,6 +57,7 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		&domain.CustodyDay{},
 		&domain.CustodyExpense{},
 		&domain.CustodyLog{},
+		&domain.GroceryTransaction{},
 		&domain.AppSetting{},
 		&domain.Vehicle{},
 		&domain.FuelLog{},

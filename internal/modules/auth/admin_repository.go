@@ -128,6 +128,15 @@ func (r *gormAdminRepository) FindByEmployeeID(ctx context.Context, employeeID u
 	return &a, nil
 }
 
+func (r *gormAdminRepository) FindRoleByID(ctx context.Context, id uuid.UUID) (*Role, error) {
+	var role Role
+	err := r.db.WithContext(ctx).First(&role, "id = ?", id).Error
+	if err != nil {
+		return nil, err
+	}
+	return &role, nil
+}
+
 func (r *gormAdminRepository) FindEmployeeByLogin(ctx context.Context, login string) (map[string]interface{}, error) {
 	var emp struct {
 		ID                 uuid.UUID  `gorm:"column:id"`

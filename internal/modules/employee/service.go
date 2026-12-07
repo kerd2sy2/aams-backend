@@ -34,6 +34,7 @@ type EmployeeService interface {
 	UpdateMyProfile(ctx context.Context, id uuid.UUID, req UpdateMyProfileRequest) (*Employee, error)
 	SaveVehicleRegistrationImage(ctx context.Context, empID uuid.UUID, plate, plateDigits, imageURL string) error
 	ChangePassword(ctx context.Context, id uuid.UUID, oldPassword, newPassword string) error
+	CheckPasswordResetAllowed(ctx context.Context, id uuid.UUID, callerRole string) error
 	ResetPassword(ctx context.Context, id uuid.UUID, newPassword string) error
 	BatchSetOilChange(ctx context.Context, req BatchOilSetupRequest) (int, error)
 	GenerateBarcode(nationalID string) (string, error)

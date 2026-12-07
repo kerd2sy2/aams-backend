@@ -47,6 +47,7 @@ type VehicleData struct {
 	IsOdometerBroken  bool
 	RegistrationImage string
 	Status            string
+	BranchID          *uuid.UUID
 }
 
 type ExternalVehicleProvider interface {
@@ -78,6 +79,7 @@ type WorkService interface {
 	GetOilChangeHistory(ctx context.Context, empID uuid.UUID, motorcycleNumber string) (*OilHistoryResponse, error)
 	GetSessionByID(ctx context.Context, sessionID uuid.UUID) (*WorkSession, error)
 	GetEmployeeBranchID(ctx context.Context, empID uuid.UUID) *uuid.UUID
+	GetVehicleBranchID(ctx context.Context, plateNumber string) (*uuid.UUID, bool)
 	GetActiveSessions(ctx context.Context, branchID *uuid.UUID) ([]WorkSession, error)
 	SupervisorStartShift(ctx context.Context, req SupervisorStartShiftRequest, supervisorID uuid.UUID, supervisorName, supervisorRole string, supervisorBranchID *uuid.UUID) (*WorkSession, error)
 	SupervisorEndShift(ctx context.Context, req SupervisorEndShiftRequest, supervisorID uuid.UUID, supervisorName, supervisorRole string, supervisorBranchID *uuid.UUID) (*WorkSession, error)

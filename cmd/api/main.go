@@ -18,6 +18,7 @@ import (
 	"delivery-backend/internal/modules/custody"
 	"delivery-backend/internal/modules/employee"
 	"delivery-backend/internal/modules/fleet"
+	"delivery-backend/internal/modules/grocery"
 	"delivery-backend/internal/modules/hr_legal"
 	"delivery-backend/internal/modules/inventory"
 	"delivery-backend/internal/modules/maintenance"
@@ -31,10 +32,12 @@ import (
 	"delivery-backend/internal/repository"
 	"delivery-backend/internal/service"
 	"delivery-backend/pkg/backup"
+	"delivery-backend/pkg/cache"
 	"delivery-backend/pkg/config"
 	"delivery-backend/pkg/database"
 	"delivery-backend/pkg/middleware"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -61,10 +64,36 @@ func main() {
 
 	cfg := config.LoadConfig()
 
+	if dsn := strings.TrimSpace(os.Getenv("SENTRY_DSN")); dsn != "" {
+		env := strings.TrimSpace(os.Getenv("SENTRY_ENVIRONMENT"))
+		if env == "" {
+			env = strings.TrimSpace(os.Getenv("APP_ENV"))
+		}
+		if env == "" {
+			env = strings.TrimSpace(os.Getenv("GIN_MODE"))
+		}
+		if env == "" {
+			env = "production"
+		}
+		if err := sentry.Init(sentry.ClientOptions{
+			Dsn:              dsn,
+			Environment:      env,
+			TracesSampleRate: 0.15,
+		}); err != nil {
+			log.Printf("[SENTRY] Failed to initialize Sentry SDK: %v", err)
+		} else {
+			defer sentry.Flush(2 * time.Second)
+			log.Printf("[SENTRY] Initialized (environment=%s)", env)
+		}
+	}
+
 	db, err := database.InitDB(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
+
+	// Initialize optional Redis client (gracefully disabled if unreachable)
+	cache.InitRedis("")
 
 	backupDir := os.Getenv("BACKUP_DIR")
 	if backupDir == "" {
@@ -97,6 +126,7 @@ func main() {
 	fleetModule := fleet.NewModule(db, storageService, auditService, inventoryModule.Contract)
 	maintenanceModule := maintenance.NewModule(db)
 	custodyModule := custody.NewModule(db, storageService)
+	groceryModule := grocery.NewModule(db, storageService)
 	hrLegalModule := hr_legal.NewModule(db)
 	attendanceModule := attendance.NewModule(db)
 	workModule := work.NewModule(db, storageService, auditService)
@@ -173,6 +203,7 @@ func main() {
 		maintenanceModule.RegisterRoutes(isolatedModuleGroup(protected, "maintenance", 20*time.Second))
 		attendanceModule.RegisterRoutes(isolatedModuleGroup(protected, "attendance", 20*time.Second))
 		custodyModule.RegisterRoutes(isolatedModuleGroup(protected, "custody", 30*time.Second))
+		groceryModule.RegisterRoutes(isolatedModuleGroup(protected, "grocery", 30*time.Second))
 		hrLegalModule.RegisterRoutes(isolatedModuleGroup(protected, "hr_legal", 25*time.Second))
 		ticketModule.RegisterRoutes(isolatedModuleGroup(protected, "ticket", 45*time.Second))
 		targetModule.RegisterRoutes(isolatedModuleGroup(protected, "target", 30*time.Second))
@@ -216,6 +247,7 @@ func main() {
 	if sqlDB, err := db.DB(); err == nil {
 		_ = sqlDB.Close()
 	}
+	_ = cache.CloseRedis()
 	log.Println("Server exited gracefully")
 }
 

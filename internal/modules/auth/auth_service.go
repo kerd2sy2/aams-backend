@@ -100,7 +100,15 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 
 			matched := false
 			if pwdHash != "" {
+				// Custom/stored password exists — strictly verify against bcrypt hash only.
+				// Never fall back to the default last-4-digits phone password.
 				if err := bcrypt.CompareHashAndPassword([]byte(pwdHash), []byte(cleanPassword)); err == nil {
+					matched = true
+				}
+			} else if parsePasswordChangedAt(empMap["password_changed_at"]) == nil {
+				// No custom password set yet — allow default password (last 4 digits of phone).
+				empPhone, _ := empMap["phone"].(string)
+				if matchesDefaultPhoneLast4(empPhone, cleanPassword) {
 					matched = true
 				}
 			}
@@ -148,9 +156,14 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*LoginRespon
 	}
 
 	if linkedEmpMap != nil && !adminPasswordMatched {
-		if empHash, ok := linkedEmpMap["password_hash"].(string); ok && strings.TrimSpace(empHash) != "" {
-			if err := bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(empHash)), []byte(cleanPassword)); err == nil {
-				adminPasswordMatched = true
+		empChangedAt := parsePasswordChangedAt(linkedEmpMap["password_changed_at"])
+		adminChangedMoreRecently := admin.PasswordChangedAt != nil && !admin.PasswordChangedAt.IsZero() &&
+			(empChangedAt == nil || empChangedAt.Before(*admin.PasswordChangedAt))
+		if !adminChangedMoreRecently {
+			if empHash, ok := linkedEmpMap["password_hash"].(string); ok && strings.TrimSpace(empHash) != "" {
+				if err := bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(empHash)), []byte(cleanPassword)); err == nil {
+					adminPasswordMatched = true
+				}
 			}
 		}
 	}
@@ -361,6 +374,33 @@ func (s *authService) UpdateAvatar(ctx context.Context, adminID uuid.UUID, avata
 		admin.GoogleAvatar = cleanAvatar
 	}
 	return s.adminRepo.Update(ctx, admin)
+}
+
+// matchesDefaultPhoneLast4 checks whether password equals the last 4 digits of phone.
+// Used ONLY for employees who have never set a custom password.
+func matchesDefaultPhoneLast4(phone, password string) bool {
+	if len(password) != 4 {
+		return false
+	}
+	phoneDigits := extractDigits(phone)
+	if len(phoneDigits) < 4 {
+		return false
+	}
+	return password == phoneDigits[len(phoneDigits)-4:]
+}
+
+func parsePasswordChangedAt(raw interface{}) *time.Time {
+	switch v := raw.(type) {
+	case *time.Time:
+		if v != nil && !v.IsZero() {
+			return v
+		}
+	case time.Time:
+		if !v.IsZero() {
+			return &v
+		}
+	}
+	return nil
 }
 
 // OTPService

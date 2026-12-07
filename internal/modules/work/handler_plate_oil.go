@@ -17,27 +17,46 @@ func (h *WorkHandler) GetLastKM(c *gin.Context) {
 	role := strings.ToUpper(c.GetString("admin_role"))
 	isEmp, _ := c.Get("is_employee")
 
+	motorcycleNumber := strings.TrimSpace(c.Query("motorcycle_number"))
+	if motorcycleNumber == "" {
+		motorcycleNumber = strings.TrimSpace(c.Query("plate"))
+	}
+
 	if isEmp == true || !isSupervisorOrAdminRole(role) {
-		if authEmpID, exists := c.Get("employee_id"); exists {
-			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
-				empID = aUUID
+		authEmpID, exists := c.Get("employee_id")
+		aUUID, ok := authEmpID.(uuid.UUID)
+		if !exists || !ok || aUUID == uuid.Nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: هوية الموظف غير صالحة"})
+			return
+		}
+		empID = aUUID
+		if motorcycleNumber != "" {
+			if vehBranchID, found := h.svc.GetVehicleBranchID(c.Request.Context(), motorcycleNumber); found && vehBranchID != nil && *vehBranchID != uuid.Nil {
+				empBranchID := h.svc.GetEmployeeBranchID(c.Request.Context(), empID)
+				if empBranchID != nil && *empBranchID != uuid.Nil && *empBranchID != *vehBranchID {
+					c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المركبة تابعة لفرع آخر"})
+					return
+				}
 			}
 		}
-	} else if empID != uuid.Nil {
+	} else {
 		scope, scopeErr := middleware.ResolveBranchScope(c)
 		if scopeErr != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
 			return
 		}
-		if !scope.IsGlobal && !scope.AllowsBranch(h.svc.GetEmployeeBranchID(c.Request.Context(), empID)) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الموظف تابع لفرع آخر"})
-			return
+		if !scope.IsGlobal {
+			if empID != uuid.Nil && !scope.AllowsBranch(h.svc.GetEmployeeBranchID(c.Request.Context(), empID)) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الموظف تابع لفرع آخر"})
+				return
+			}
+			if motorcycleNumber != "" {
+				if vehBranchID, found := h.svc.GetVehicleBranchID(c.Request.Context(), motorcycleNumber); found && !scope.AllowsBranch(vehBranchID) {
+					c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المركبة تابعة لفرع آخر"})
+					return
+				}
+			}
 		}
-	}
-
-	motorcycleNumber := c.Query("motorcycle_number")
-	if motorcycleNumber == "" {
-		motorcycleNumber = c.Query("plate")
 	}
 
 	resp, err := h.svc.GetLastSessionOrVehicleKM(c.Request.Context(), empID, motorcycleNumber)
@@ -166,27 +185,46 @@ func (h *WorkHandler) GetOilHistory(c *gin.Context) {
 	isEmp, _ := c.Get("is_employee")
 	isDriverView := isEmp == true || !isSupervisorOrAdminRole(role)
 
+	motorcycleNumber := strings.TrimSpace(c.Query("motorcycle_number"))
+	if motorcycleNumber == "" {
+		motorcycleNumber = strings.TrimSpace(c.Query("plate"))
+	}
+
 	if isDriverView {
-		if authEmpID, exists := c.Get("employee_id"); exists {
-			if aUUID, ok := authEmpID.(uuid.UUID); ok && aUUID != uuid.Nil {
-				empID = aUUID
+		authEmpID, exists := c.Get("employee_id")
+		aUUID, ok := authEmpID.(uuid.UUID)
+		if !exists || !ok || aUUID == uuid.Nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: هوية الموظف غير صالحة"})
+			return
+		}
+		empID = aUUID
+		if motorcycleNumber != "" {
+			if vehBranchID, found := h.svc.GetVehicleBranchID(c.Request.Context(), motorcycleNumber); found && vehBranchID != nil && *vehBranchID != uuid.Nil {
+				empBranchID := h.svc.GetEmployeeBranchID(c.Request.Context(), empID)
+				if empBranchID != nil && *empBranchID != uuid.Nil && *empBranchID != *vehBranchID {
+					c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المركبة تابعة لفرع آخر"})
+					return
+				}
 			}
 		}
-	} else if empID != uuid.Nil {
+	} else {
 		scope, scopeErr := middleware.ResolveBranchScope(c)
 		if scopeErr != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": scopeErr.Error()})
 			return
 		}
-		if !scope.IsGlobal && !scope.AllowsBranch(h.svc.GetEmployeeBranchID(c.Request.Context(), empID)) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الموظف تابع لفرع آخر"})
-			return
+		if !scope.IsGlobal {
+			if empID != uuid.Nil && !scope.AllowsBranch(h.svc.GetEmployeeBranchID(c.Request.Context(), empID)) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: الموظف تابع لفرع آخر"})
+				return
+			}
+			if motorcycleNumber != "" {
+				if vehBranchID, found := h.svc.GetVehicleBranchID(c.Request.Context(), motorcycleNumber); found && !scope.AllowsBranch(vehBranchID) {
+					c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المركبة تابعة لفرع آخر"})
+					return
+				}
+			}
 		}
-	}
-
-	motorcycleNumber := c.Query("motorcycle_number")
-	if motorcycleNumber == "" {
-		motorcycleNumber = c.Query("plate")
 	}
 
 	res, err := h.svc.GetOilChangeHistory(c.Request.Context(), empID, motorcycleNumber)

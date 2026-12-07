@@ -43,11 +43,14 @@ func (h *TargetHandler) GetIdentifierDetails(c *gin.Context) {
 		return
 	}
 	if !scope.IsGlobal {
-		if ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), id.String()); lErr == nil && ident != nil {
-			if ident.Branch != "" && !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر"})
-				return
-			}
+		ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), id.String())
+		if lErr != nil || ident == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "المعرف غير موجود"})
+			return
+		}
+		if strings.TrimSpace(ident.Branch) == "" || !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر أو غير مصنف لفرع"})
+			return
 		}
 	}
 
@@ -66,6 +69,7 @@ func (h *TargetHandler) CreateIdentifier(c *gin.Context) {
 		Name          string `json:"name" binding:"required"`
 		AppName       string `json:"app_name"`
 		Code          string `json:"code"`
+		Branch        string `json:"branch"`
 		ImageURL      string `json:"image_url"`
 		Avatar        string `json:"avatar"`
 		MonthlyTarget int    `json:"monthly_target"`
@@ -76,12 +80,17 @@ func (h *TargetHandler) CreateIdentifier(c *gin.Context) {
 		return
 	}
 
+	_, branchName, ok := h.resolveBranchFilter(c, body.Branch)
+	if !ok {
+		return
+	}
+
 	img := strings.TrimSpace(body.ImageURL)
 	if img == "" {
 		img = strings.TrimSpace(body.Avatar)
 	}
 
-	ident, err := h.targetService.CreateIdentifier(c.Request.Context(), body.Name, body.AppName, body.Code, body.MonthlyTarget, body.DailyTarget, img)
+	ident, err := h.targetService.CreateIdentifier(c.Request.Context(), body.Name, body.AppName, body.Code, body.MonthlyTarget, body.DailyTarget, img, branchName)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -158,11 +167,14 @@ func (h *TargetHandler) UpdateIdentifier(c *gin.Context) {
 		return
 	}
 	if !scope.IsGlobal {
-		if ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr); lErr == nil && ident != nil {
-			if ident.Branch != "" && !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر"})
-				return
-			}
+		ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr)
+		if lErr != nil || ident == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "المعرف غير موجود"})
+			return
+		}
+		if strings.TrimSpace(ident.Branch) == "" || !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر أو غير مصنف لفرع"})
+			return
 		}
 		if body.EmployeeID != nil && strings.TrimSpace(*body.EmployeeID) != "" {
 			empUUID, pErr := uuid.Parse(strings.TrimSpace(*body.EmployeeID))
@@ -215,11 +227,14 @@ func (h *TargetHandler) LinkIdentifierEmployee(c *gin.Context) {
 	}
 
 	if !scope.IsGlobal {
-		if ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr); lErr == nil && ident != nil {
-			if ident.Branch != "" && !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر"})
-				return
-			}
+		ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr)
+		if lErr != nil || ident == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "المعرف غير موجود"})
+			return
+		}
+		if strings.TrimSpace(ident.Branch) == "" || !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر أو غير مصنف لفرع"})
+			return
 		}
 		if body.EmployeeID != nil && strings.TrimSpace(*body.EmployeeID) != "" {
 			empUUID, pErr := uuid.Parse(strings.TrimSpace(*body.EmployeeID))
@@ -256,11 +271,14 @@ func (h *TargetHandler) BlockIdentifier(c *gin.Context) {
 		return
 	}
 	if !scope.IsGlobal {
-		if ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr); lErr == nil && ident != nil {
-			if ident.Branch != "" && !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر"})
-				return
-			}
+		ident, lErr := h.targetService.LookupIdentifier(c.Request.Context(), idStr)
+		if lErr != nil || ident == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "المعرف غير موجود"})
+			return
+		}
+		if strings.TrimSpace(ident.Branch) == "" || !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر أو غير مصنف لفرع"})
+			return
 		}
 	}
 

@@ -43,6 +43,7 @@ var allowedCategories = map[string]bool{
 	"registration":  true,
 	"broadcast":     true,
 	"notification":  true,
+	"grocery":       true,
 }
 
 type StorageService interface {
@@ -63,6 +64,7 @@ func NewStorageService(cfg *config.Config) StorageService {
 	_ = os.MkdirAll("uploads/investigation", 0755)
 	_ = os.MkdirAll("uploads/odometer", 0755)
 	_ = os.MkdirAll("uploads/plates", 0755)
+	_ = os.MkdirAll("uploads/grocery", 0755)
 	_ = os.MkdirAll("uploads/registration", 0755)
 	_ = os.MkdirAll("uploads/broadcast", 0755)
 	_ = os.MkdirAll("uploads/notification", 0755)

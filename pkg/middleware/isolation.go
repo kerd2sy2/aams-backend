@@ -3,12 +3,14 @@ package middleware
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"sync"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,6 +25,7 @@ type ModuleStatus struct {
 }
 
 var (
+	isolationLogger  = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	moduleRegistryMu sync.RWMutex
 	moduleOrder      = []string{
 		"auth",
@@ -118,9 +121,47 @@ func ModuleIsolationMiddleware(moduleName string) gin.HandlerFunc {
 		defer func() {
 			if rec := recover(); rec != nil {
 				stack := string(debug.Stack())
-				log.Printf("[BULKHEAD_ISOLATION][module=%s][path=%s] Panic recovered: %v\n%s",
-					moduleName, c.Request.URL.Path, rec, stack)
+				requestID := c.GetString("request_id")
+				if requestID == "" {
+					requestID = c.GetHeader("X-Request-ID")
+				}
+				method := ""
+				reqPath := ""
+				if c.Request != nil {
+					method = c.Request.Method
+					if c.Request.URL != nil {
+						reqPath = c.Request.URL.Path
+					}
+				}
+				isolationLogger.Error("module panic recovered",
+					slog.String("module", moduleName),
+					slog.String("request_id", requestID),
+					slog.String("method", method),
+					slog.String("path", reqPath),
+					slog.String("panic", fmt.Sprintf("%v", rec)),
+					slog.String("stack", stack),
+				)
 				recordModuleFault(moduleName, fmt.Sprintf("%v", rec))
+
+				if sentry.CurrentHub().Client() != nil {
+					hub := sentry.CurrentHub().Clone()
+					hub.ConfigureScope(func(scope *sentry.Scope) {
+						scope.SetTag("module", moduleName)
+						if requestID != "" {
+							scope.SetTag("request_id", requestID)
+						}
+						if reqPath != "" {
+							scope.SetTag("path", reqPath)
+						}
+						if method != "" {
+							scope.SetTag("method", method)
+						}
+						if c.Request != nil {
+							scope.SetRequest(c.Request)
+						}
+					})
+					hub.Recover(rec)
+				}
 
 				if !c.Writer.Written() {
 					c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
