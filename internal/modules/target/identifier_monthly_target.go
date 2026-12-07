@@ -45,43 +45,60 @@ type RecommendedPartnerDTO struct {
 	RecommendationText    string  `json:"recommendation_text"`
 }
 
+type IdentifierWeekProgressDTO struct {
+	Week      int    `json:"week"`
+	Label     string `json:"label"`
+	DateRange string `json:"date_range"`
+	Target    int    `json:"target"`
+	Orders    int    `json:"orders"`
+	Remaining int    `json:"remaining"`
+	Achieved  bool   `json:"achieved"`
+	IsCurrent bool   `json:"is_current"`
+	IsFuture  bool   `json:"is_future"`
+}
+
 type IdentifierMonthlyTargetDTO struct {
-	IdentifierID        string                     `json:"identifier_id"`
-	Name                string                     `json:"name"`
-	Code                string                     `json:"code"`
-	AppName             string                     `json:"app_name"`
-	Branch              string                     `json:"branch"`
-	ImageURL            string                     `json:"image_url,omitempty"`
-	IsBlocked           bool                       `json:"is_blocked"`
-	MonthlyTarget       int                        `json:"monthly_target"`
-	TotalOrders         int                        `json:"total_orders"`
-	RemainingOrders     int                        `json:"remaining_orders"`
-	ProgressPct         float64                    `json:"progress_pct"`
-	TotalShifts         int                        `json:"total_shifts"`
-	ActiveDays          int                        `json:"active_days"`
-	DriversCount        int                        `json:"drivers_count"`
-	HasMultipleDrivers  bool                       `json:"has_multiple_drivers"`
-	CurrentDailyAvg     float64                    `json:"current_daily_avg"`
-	RequiredDailyAvg    float64                    `json:"required_daily_avg"`
-	ProjectedOrders     int                        `json:"projected_orders"`
-	Status              string                     `json:"status"` // ACHIEVED | ON_TRACK | NEEDS_DOUBLE | AT_RISK
-	StatusLabel         string                     `json:"status_label"`
-	ActionAdvice        string                     `json:"action_advice"`
-	PrimaryDriverName   string                     `json:"primary_driver_name,omitempty"`
-	PrimaryDriverImage  string                     `json:"primary_driver_image,omitempty"`
-	Drivers             []IdentifierDriverShareDTO `json:"drivers"`
-	RecommendedPartners []RecommendedPartnerDTO    `json:"recommended_partners,omitempty"`
+	IdentifierID        string                      `json:"identifier_id"`
+	Name                string                      `json:"name"`
+	Code                string                      `json:"code"`
+	AppName             string                      `json:"app_name"`
+	Branch              string                      `json:"branch"`
+	ImageURL            string                      `json:"image_url,omitempty"`
+	IsBlocked           bool                        `json:"is_blocked"`
+	MonthlyTarget       int                         `json:"monthly_target"`
+	TotalOrders         int                         `json:"total_orders"`
+	RemainingOrders     int                         `json:"remaining_orders"`
+	ProgressPct         float64                     `json:"progress_pct"`
+	TotalShifts         int                         `json:"total_shifts"`
+	ActiveDays          int                         `json:"active_days"`
+	DriversCount        int                         `json:"drivers_count"`
+	HasMultipleDrivers  bool                        `json:"has_multiple_drivers"`
+	CurrentDailyAvg     float64                     `json:"current_daily_avg"`
+	RequiredDailyAvg    float64                     `json:"required_daily_avg"`
+	ProjectedOrders     int                         `json:"projected_orders"`
+	Status              string                      `json:"status"` // ACHIEVED | ON_TRACK | NEEDS_DOUBLE | AT_RISK
+	StatusLabel         string                      `json:"status_label"`
+	ActionAdvice        string                      `json:"action_advice"`
+	PrimaryDriverName   string                      `json:"primary_driver_name,omitempty"`
+	PrimaryDriverImage  string                      `json:"primary_driver_image,omitempty"`
+	Weeks               []IdentifierWeekProgressDTO `json:"weeks,omitempty"`
+	Drivers             []IdentifierDriverShareDTO  `json:"drivers"`
+	RecommendedPartners []RecommendedPartnerDTO     `json:"recommended_partners,omitempty"`
 }
 
 type MonthlyTargetSummaryDTO struct {
 	Month            string `json:"month"`
+	Week             int    `json:"week"` // 0 = full month, 1..4 = specific week
 	Target           int    `json:"target"`
+	MonthlyTarget    int    `json:"monthly_target"`
+	WeeklyTarget     int    `json:"weekly_target"`
 	WorkingDays      int    `json:"working_days"`
 	SingleCap        int    `json:"single_cap"`
 	DoubleCap        int    `json:"double_cap"`
 	DaysInMonth      int    `json:"days_in_month"`
 	ElapsedDays      int    `json:"elapsed_days"`
 	RemainingDays    int    `json:"remaining_days"`
+	CurrentWeek      int    `json:"current_week"`
 	TotalIdentifiers int    `json:"total_identifiers"`
 	AchievedCount    int    `json:"achieved_count"`
 	OnTrackCount     int    `json:"on_track_count"`
@@ -193,6 +210,48 @@ func classifyIdentifierStatus(totalOrders, target, remainingDays, singleCap, dou
 		"محتاج " + strconv.FormatFloat(round1(reqPerDay), 'f', 1, 64) + " طلب/يوم — ركّز المناديب على الحسابات البرتقالي الأقرب للـ " + strconv.Itoa(target)
 }
 
+func weekOfMonthFromDay(day int) int {
+	if day <= 7 {
+		return 1
+	}
+	if day <= 14 {
+		return 2
+	}
+	if day <= 21 {
+		return 3
+	}
+	return 4
+}
+
+func weekDayRange(week, calendarDays int) (int, int) {
+	switch week {
+	case 1:
+		return 1, 7
+	case 2:
+		return 8, 14
+	case 3:
+		return 15, 21
+	default:
+		return 22, calendarDays
+	}
+}
+
+func computeWeekTargets(monthlyTarget int) [4]int {
+	base := monthlyTarget / 4
+	rem := monthlyTarget % 4
+	return [4]int{base, base, base, base + rem}
+}
+
+func computeCurrentWeekForMonth(monthStart, nextMonthStart, nowRiyadh time.Time) int {
+	if nowRiyadh.Before(monthStart) {
+		return 0 // future month
+	}
+	if !nowRiyadh.Before(nextMonthStart) {
+		return 5 // past month (all 4 weeks finished)
+	}
+	return weekOfMonthFromDay(nowRiyadh.Day())
+}
+
 func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if db == nil {
@@ -213,6 +272,10 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		if workingDaysParam <= 0 || workingDaysParam > 31 {
 			workingDaysParam = 26
 		}
+		weekParam, _ := strconv.Atoi(c.DefaultQuery("week", "0"))
+		if weekParam < 0 || weekParam > 4 {
+			weekParam = 0
+		}
 		defaultSingleCap := int(math.Ceil(float64(targetVal) / float64(workingDaysParam)))
 		if defaultSingleCap < 10 {
 			defaultSingleCap = 10
@@ -226,9 +289,14 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			doubleCap = singleCap * 2
 		}
 
+		loc := time.FixedZone("Asia/Riyadh", 3*3600)
+		nowRiyadh := time.Now().In(loc)
 		monthStr, startTime, endTime, workingDays, elapsedDays, remainingDays :=
-			parseMonthWindowRiyadh(strings.TrimSpace(c.Query("month")), time.Now(), workingDaysParam)
-		todayRiyadh := time.Now().In(time.FixedZone("Asia/Riyadh", 3*3600)).Format("2006-01-02")
+			parseMonthWindowRiyadh(strings.TrimSpace(c.Query("month")), nowRiyadh, workingDaysParam)
+		todayRiyadh := nowRiyadh.Format("2006-01-02")
+		calendarDays := int(endTime.Sub(startTime).Hours() / 24)
+		currentWeek := computeCurrentWeekForMonth(startTime, endTime, nowRiyadh)
+		weekTargets := computeWeekTargets(targetVal)
 
 		// 1. Load identifiers (include shared/unassigned branch="" so branch-scoped sessions always resolve Name & ImageURL)
 		identQ := db.WithContext(c.Request.Context()).Model(&Identifier{}).Where("deleted_at IS NULL")
@@ -277,11 +345,103 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		var activeDrivers []activeDriverRow
 		_ = drvQ.Find(&activeDrivers).Error
 
+		// Pre-aggregate 4-week orders per identifier code across the entire month
+		weekOrdersByCode := make(map[string][4]int)
+		nameAlias := make(map[string]string, len(identifiers))
+		for _, id := range identifiers {
+			ck := strings.ToLower(strings.TrimSpace(id.Code))
+			if nk := strings.ToLower(strings.TrimSpace(id.Name)); nk != "" && ck != "" && nk != ck {
+				nameAlias[nk] = ck
+			}
+		}
+		filteredSessions := sessions
+		if weekParam >= 1 && weekParam <= 4 {
+			filteredSessions = make([]monthlySessionRow, 0, len(sessions))
+		}
+		for _, s := range sessions {
+			day := s.StartTime.In(loc).Day()
+			w := weekOfMonthFromDay(day)
+			ck := strings.ToLower(strings.TrimSpace(s.ApplicationID))
+			if mapped, ok := nameAlias[ck]; ok {
+				ck = mapped
+			}
+			if ck != "" {
+				arr := weekOrdersByCode[ck]
+				arr[w-1] += s.OrdersCount
+				weekOrdersByCode[ck] = arr
+			}
+			if weekParam >= 1 && weekParam <= 4 && w == weekParam {
+				filteredSessions = append(filteredSessions, s)
+			}
+		}
+
+		effectiveTarget := targetVal
+		effectiveDays := workingDays
+		effectiveElapsed := elapsedDays
+		effectiveRemaining := remainingDays
+		if weekParam >= 1 && weekParam <= 4 {
+			effectiveTarget = weekTargets[weekParam-1]
+			startD, endD := weekDayRange(weekParam, calendarDays)
+			wCalDays := endD - startD + 1
+			effectiveDays = wCalDays
+			if currentWeek == 5 || (currentWeek >= 1 && weekParam < currentWeek) {
+				effectiveElapsed = wCalDays
+				effectiveRemaining = 0
+			} else if currentWeek == 0 || (currentWeek >= 1 && weekParam > currentWeek) {
+				effectiveElapsed = 1
+				effectiveRemaining = wCalDays
+			} else {
+				effectiveElapsed = nowRiyadh.Day() - startD + 1
+				if effectiveElapsed < 1 {
+					effectiveElapsed = 1
+				}
+				effectiveRemaining = endD - nowRiyadh.Day() + 1
+				if effectiveRemaining < 1 {
+					effectiveRemaining = 1
+				}
+			}
+		}
+
 		resp := buildMonthlyTargetReport(
-			monthStr, targetVal, singleCap, doubleCap,
-			workingDays, elapsedDays, remainingDays,
-			identifiers, sessions, activeDrivers,
+			monthStr, effectiveTarget, singleCap, doubleCap,
+			effectiveDays, effectiveElapsed, effectiveRemaining,
+			identifiers, filteredSessions, activeDrivers,
 		)
+		resp.Summary.Week = weekParam
+		resp.Summary.MonthlyTarget = targetVal
+		resp.Summary.WeeklyTarget = weekTargets[0]
+		resp.Summary.WorkingDays = workingDays
+		if currentWeek >= 1 && currentWeek <= 4 {
+			resp.Summary.CurrentWeek = currentWeek
+		}
+
+		// Attach 4-week breakdown to every identifier
+		for i := range resp.Identifiers {
+			ck := strings.ToLower(strings.TrimSpace(resp.Identifiers[i].Code))
+			arr := weekOrdersByCode[ck]
+			weeks := make([]IdentifierWeekProgressDTO, 4)
+			for w := 1; w <= 4; w++ {
+				sd, ed := weekDayRange(w, calendarDays)
+				wt := weekTargets[w-1]
+				wo := arr[w-1]
+				wrem := wt - wo
+				if wrem < 0 {
+					wrem = 0
+				}
+				weeks[w-1] = IdentifierWeekProgressDTO{
+					Week:      w,
+					Label:     "الأسبوع " + strconv.Itoa(w),
+					DateRange: strconv.Itoa(sd) + "–" + strconv.Itoa(ed),
+					Target:    wt,
+					Orders:    wo,
+					Remaining: wrem,
+					Achieved:  wo >= wt,
+					IsCurrent: currentWeek == w,
+					IsFuture:  currentWeek == 0 || (currentWeek >= 1 && currentWeek <= 4 && w > currentWeek),
+				}
+			}
+			resp.Identifiers[i].Weeks = weeks
+		}
 		// When scoped to a specific branch, hide 0-order identifiers that have no linked driver in this branch
 		if branchName != "" {
 			filtered := make([]IdentifierMonthlyTargetDTO, 0, len(resp.Identifiers))
