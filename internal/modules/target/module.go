@@ -36,6 +36,7 @@ func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 		// Read & Dashboard access for Management, Supervisors, and Accountants only
 		targetRoutes.GET("/dashboard", m.Handler.GetDashboardSummary)
 		targetRoutes.GET("/identifiers", m.Handler.ListIdentifiers)
+		targetRoutes.GET("/identifiers/monthly-target", m.Handler.GetIdentifiersMonthlyTarget(m.db))
 		targetRoutes.GET("/identifiers/history", m.Handler.GetIdentifierHistory(m.db))
 		targetRoutes.GET("/identifiers/:id", m.Handler.GetIdentifierDetails)
 		targetRoutes.GET("/drivers", m.Handler.ListDrivers)

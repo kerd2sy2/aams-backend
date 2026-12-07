@@ -1,0 +1,72 @@
+package target
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestBuildMonthlyTargetReport_MultiDriverAndSmartPairing(t *testing.T) {
+	loc := time.FixedZone("Asia/Riyadh", 3*3600)
+	day1 := time.Date(2026, 12, 1, 10, 0, 0, 0, loc)
+	day2 := time.Date(2026, 12, 2, 10, 0, 0, 0, loc)
+
+	idA := uuid.New()
+	idB := uuid.New()
+	idC := uuid.New()
+
+	identifiers := []Identifier{
+		{ID: idA, Name: "يوزر فهد", Code: "K-100", AppName: "KEETA", Branch: "الرياض"},
+		{ID: idB, Name: "يوزر خالد", Code: "K-200", AppName: "KEETA", Branch: "الرياض"},
+		{ID: idC, Name: "يوزر سعد", Code: "K-300", AppName: "NINJA", Branch: "الرياض"},
+	}
+
+	sessions := []monthlySessionRow{
+		// K-100: 2 drivers worked on it -> 180 + 100 = 280 orders (remaining 180 over 10 days = 18/day -> NEEDS_DOUBLE)
+		{EmployeeID: "emp-1", EmployeeName: "محمد", ApplicationID: "K-100", OrdersCount: 180, StartTime: day1},
+		{EmployeeID: "emp-2", EmployeeName: "علي", ApplicationID: "K-100", OrdersCount: 100, StartTime: day2},
+		// K-200: 1 driver achieved 470 orders -> ACHIEVED (becomes Tier 1 donor!)
+		{EmployeeID: "emp-3", EmployeeName: "أحمد البطل", ApplicationID: "K-200", OrdersCount: 240, StartTime: day1},
+		{EmployeeID: "emp-3", EmployeeName: "أحمد البطل", ApplicationID: "K-200", OrdersCount: 230, StartTime: day2},
+		// K-300: 1 driver only 50 orders -> remaining 410 over 10 days = 41/day -> AT_RISK
+		{EmployeeID: "emp-4", EmployeeName: "حسن", ApplicationID: "K-300", OrdersCount: 50, StartTime: day1},
+	}
+
+	activeDrivers := []activeDriverRow{
+		{ID: "emp-1", Name: "محمد", ApplicationID: "K-100"},
+		{ID: "emp-2", Name: "علي", ApplicationID: "K-100"},
+		{ID: "emp-3", Name: "أحمد البطل", ApplicationID: "K-200"},
+		{ID: "emp-4", Name: "حسن", ApplicationID: "K-300"},
+		{ID: "emp-5", Name: "يوسف المتاح", ApplicationID: ""},
+	}
+
+	// Elapsed 21 days, remaining 10 days in 31-day month
+	report := buildMonthlyTargetReport("2026-12", 460, 16, 34, 31, 21, 10, identifiers, sessions, activeDrivers)
+
+	if report.Summary.TotalIdentifiers != 3 {
+		t.Fatalf("expected 3 identifiers, got %d", report.Summary.TotalIdentifiers)
+	}
+	if report.Summary.NeedsDoubleCount != 1 || report.Summary.AchievedCount != 1 || report.Summary.AtRiskCount != 1 {
+		t.Fatalf("unexpected status counts: %+v", report.Summary)
+	}
+	if report.Summary.MultiDriverCount != 1 {
+		t.Fatalf("expected 1 multi-driver identifier, got %d", report.Summary.MultiDriverCount)
+	}
+
+	// First sorted item must be NEEDS_DOUBLE (K-100)
+	first := report.Identifiers[0]
+	if first.Code != "K-100" || first.Status != "NEEDS_DOUBLE" {
+		t.Fatalf("expected K-100 NEEDS_DOUBLE first, got %s (%s)", first.Code, first.Status)
+	}
+	if first.TotalOrders != 280 || first.DriversCount != 2 || !first.HasMultipleDrivers {
+		t.Fatalf("expected 280 orders across 2 drivers, got %d orders / %d drivers", first.TotalOrders, first.DriversCount)
+	}
+	if len(first.RecommendedPartners) == 0 {
+		t.Fatalf("expected partner recommendations for NEEDS_DOUBLE account")
+	}
+	// Top recommendation must be emp-3 (from ACHIEVED account!)
+	if first.RecommendedPartners[0].EmployeeID != "emp-3" || first.RecommendedPartners[0].SourceReason != "ACHIEVED_ACCOUNT" {
+		t.Fatalf("expected emp-3 (ACHIEVED_ACCOUNT) as #1 partner, got %+v", first.RecommendedPartners[0])
+	}
+}
