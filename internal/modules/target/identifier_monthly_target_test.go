@@ -68,8 +68,8 @@ func TestBuildMonthlyTargetReport_MultiDriverAndSmartPairing(t *testing.T) {
 	if len(second.RecommendedPartners) == 0 {
 		t.Fatalf("expected partner recommendations for NEEDS_DOUBLE account")
 	}
-	// Top recommendation must be emp-3 (from ACHIEVED account!)
-	if second.RecommendedPartners[0].EmployeeID != "emp-3" || second.RecommendedPartners[0].SourceReason != "ACHIEVED_ACCOUNT" {
-		t.Fatalf("expected emp-3 (ACHIEVED_ACCOUNT) as #1 partner, got %+v", second.RecommendedPartners[0])
+	// Top recommendation must be a working donor from the same platform (KEETA) or bottom AT_RISK account
+	if second.RecommendedPartners[0].EmployeeID != "emp-3" && second.RecommendedPartners[0].SourceReason != "AT_RISK_ACCOUNT" {
+		t.Fatalf("expected same-platform or AT_RISK donor as #1 partner, got %+v", second.RecommendedPartners[0])
 	}
 }

@@ -193,25 +193,49 @@ func parseMonthWindowRiyadh(monthParam string, now time.Time, workingDays int) (
 	return monthStart.Format("2006-01"), monthStart, nextMonthStart, workingDays, elapsedWorkDays, remainingWorkDays
 }
 
-func classifyIdentifierStatus(totalOrders, target, remainingDays, singleCap, doubleCap int, projected int) (string, string, float64, string) {
+func normalizePlatformKey(rawApp string) string {
+	up := strings.ToUpper(strings.TrimSpace(rawApp))
+	switch {
+	case strings.Contains(up, "KEETA") || strings.Contains(up, "كيتا"):
+		return "KEETA"
+	case strings.Contains(up, "HUNGER") || strings.Contains(up, "هنجر") || strings.Contains(up, "هنقر"):
+		return "HUNGER"
+	case strings.Contains(up, "TOYOU") || strings.Contains(up, "TOYO") || strings.Contains(up, "تو يو"):
+		return "TOYOU"
+	default:
+		return "NINJA"
+	}
+}
+
+func classifyIdentifierStatus(totalOrders, target, daysInMonth, elapsedDays, remainingDays, singleCap, doubleCap int, currentAvg float64, projected int) (string, string, float64, string) {
 	if totalOrders >= target {
 		return "ACHIEVED", "حقق التارجت", 0, "الحساب وصل للتارجت — تقدر تحوّل المندوب التاني منه لحساب محتاج دعم"
 	}
 	remaining := target - totalOrders
 	if remainingDays <= 0 {
-		return "AT_RISK", "انتهى الشهر دون التارجت", float64(remaining), "انتهى الشهر قبل إقفال التارجت"
+		return "AT_RISK", "انتهى الوقت دون التارجت", float64(remaining), "انتهى الوقت قبل إقفال التارجت"
 	}
 	reqPerDay := ceilWhole(float64(remaining) / float64(remainingDays))
-	if reqPerDay <= float64(singleCap) || projected >= target {
+
+	// On track with 1 driver if required daily pace is within 1-driver cap AND current pace is strong enough
+	if reqPerDay <= float64(singleCap) && (projected >= target || currentAvg >= float64(singleCap-1)) {
 		return "ON_TRACK", "ماشي تمام بمندوب واحد", reqPerDay, "مندوب واحد كفاية على المعدل الحالي وهيحقّق التارجت"
 	}
-	if reqPerDay <= float64(doubleCap) {
-		perDriver := int(math.Ceil(reqPerDay / 2.0))
-		return "NEEDS_DOUBLE", "محتاج دعم (نزّل 2 مناديب)", reqPerDay,
-			"محتاج " + strconv.Itoa(int(reqPerDay)) + " طلب/يوم — لو نزل 2 مناديب كل واحد يعمل " + strconv.Itoa(perDriver) + " طلب هيقفّل الـ " + strconv.Itoa(target)
+
+	// Expected orders so far to identify bottom ("dead/weak") accounts whose drivers should be reallocated
+	expectedToDate := 0.0
+	if daysInMonth > 0 && elapsedDays > 0 {
+		expectedToDate = float64(target) * (float64(elapsedDays) / float64(daysInMonth))
 	}
-	return "AT_RISK", "محتاج دعم عاجل", reqPerDay,
-		"محتاج " + strconv.Itoa(int(reqPerDay)) + " طلب/يوم — ركّز الدعم على الحسابات البرتقالي الأقرب للـ " + strconv.Itoa(target)
+	isBottomWeak := reqPerDay > float64(doubleCap) || (expectedToDate >= 40 && float64(totalOrders) < expectedToDate*0.55)
+	if isBottomWeak {
+		return "AT_RISK", "ضعيف — انقل مندوبه", reqPerDay,
+			"الحساب في أسفل القائمة (" + strconv.Itoa(totalOrders) + " طلب) — الأفضل نقل مندوبه لدعم حساب قريب من الـ " + strconv.Itoa(target)
+	}
+
+	perDriver := int(math.Ceil(reqPerDay / 2.0))
+	return "NEEDS_DOUBLE", "محتاج دعم (نزّل 2 مناديب)", reqPerDay,
+		"محتاج " + strconv.Itoa(int(reqPerDay)) + " طلب/يوم — لو نزل معاه مندوب من الحسابات الضعيفة (متوسط ~" + strconv.Itoa(perDriver) + " طلب/يوم لكل واحد) هيقفّل الـ " + strconv.Itoa(target)
 }
 
 func weekOfMonthFromDay(day int) int {
@@ -389,8 +413,10 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			wCalDays := endD - startD + 1
 			effectiveDays = wCalDays
 			if currentWeek == 5 || (currentWeek >= 1 && weekParam < currentWeek) {
+				// Completed week within the month: evaluate performance over full week (wCalDays)
+				// and keep planning horizon active (wCalDays) so NEEDS_DOUBLE & smart pairing recommendations still work!
 				effectiveElapsed = wCalDays
-				effectiveRemaining = 0
+				effectiveRemaining = wCalDays
 			} else if currentWeek == 0 || (currentWeek >= 1 && weekParam > currentWeek) {
 				effectiveElapsed = 1
 				effectiveRemaining = wCalDays
@@ -640,9 +666,11 @@ func buildMonthlyTargetReport(
 		}
 	}
 
-	// Build initial DTO list + map code -> status for smart pairing
+	// Build initial DTO list + map code -> status/orders/platform for smart pairing
 	items := make([]IdentifierMonthlyTargetDTO, 0, len(byCode))
 	statusByCode := make(map[string]string, len(byCode))
+	ordersByCode := make(map[string]int, len(byCode))
+	platformByCode := make(map[string]string, len(byCode))
 
 	var summary MonthlyTargetSummaryDTO
 	summary.Month = monthStr
@@ -701,9 +729,11 @@ func buildMonthlyTargetReport(
 		projected := int(math.Round((float64(agg.orders) / float64(elapsedDays)) * float64(daysInMonth)))
 
 		status, statusLabel, reqPerDay, advice := classifyIdentifierStatus(
-			agg.orders, targetVal, remainingDays, singleCap, doubleCap, projected,
+			agg.orders, targetVal, daysInMonth, elapsedDays, remainingDays, singleCap, doubleCap, curAvg, projected,
 		)
 		statusByCode[codeKey] = status
+		ordersByCode[codeKey] = agg.orders
+		platformByCode[codeKey] = normalizePlatformKey(agg.appName)
 
 		dto := IdentifierMonthlyTargetDTO{
 			Code:               agg.code,
@@ -774,19 +804,24 @@ func buildMonthlyTargetReport(
 		items = append(items, dto)
 	}
 
-	// Build smart donor pool for NEEDS_DOUBLE accounts
+	// Build smart donor pool for NEEDS_DOUBLE accounts:
+	// Priority 1: Drivers on weak/bottom (AT_RISK) accounts who have real shifts (e.g. 6-10 orders/day) -> move them to save mid accounts!
+	// Priority 2: Drivers whose own account already ACHIEVED target
+	// Priority 3: Free active drivers
 	type donorCandidate struct {
-		id          string
-		name        string
-		phone       string
-		imageURL    string
-		keyNumber   string
-		avgPerDay   float64
-		monthOrders int
-		tier        int // 1=ACHIEVED_ACCOUNT, 2=FREE_DRIVER, 3=AT_RISK_ACCOUNT
-		reason      string
-		reasonLabel string
-		currentCode string
+		id            string
+		name          string
+		phone         string
+		imageURL      string
+		keyNumber     string
+		avgPerDay     float64
+		monthOrders   int
+		accountOrders int
+		platform      string
+		tier          int // 1=AT_RISK_ACCOUNT (bottom), 2=ACHIEVED_ACCOUNT, 3=FREE_DRIVER
+		reason        string
+		reasonLabel   string
+		currentCode   string
 	}
 
 	donors := make([]donorCandidate, 0, len(activeDrivers))
@@ -796,58 +831,63 @@ func buildMonthlyTargetReport(
 			mainCode = strings.ToLower(strings.TrimSpace(ad.ApplicationID))
 		}
 		acctStatus := statusByCode[mainCode]
+		acctOrders := ordersByCode[mainCode]
+		acctPlatform := platformByCode[mainCode]
 
 		// Never pull a driver off an ON_TRACK or NEEDS_DOUBLE account!
 		if acctStatus == "ON_TRACK" || acctStatus == "NEEDS_DOUBLE" {
 			continue
 		}
 
-		tier := 2
-		reason := "FREE_DRIVER"
-		reasonLabel := "مندوب متاح (غير مرتبط بحساب قريب من التارجت)"
-		if acctStatus == "ACHIEVED" {
-			tier = 1
-			reason = "ACHIEVED_ACCOUNT"
-			reasonLabel = "حسابه حقّق الـ " + strconv.Itoa(targetVal) + " بالفعل"
-		} else if acctStatus == "AT_RISK" {
-			tier = 3
-			reason = "AT_RISK_ACCOUNT"
-			reasonLabel = "حسابه الحالي صعب يلحق التارجت"
-		}
-
-		avg := 10.0 // baseline estimate for a free active driver with no shifts yet
+		avg := 0.0
 		mOrders := 0
 		if dg, ok := driverGlobal[ad.ID]; ok && len(dg.days) > 0 {
 			avg = roundWhole(float64(dg.orders) / float64(len(dg.days)))
 			mOrders = dg.orders
 		}
+		// Skip completely inactive 0-order drivers when we have real working drivers in the bottom tier
+		tier := 3
+		reason := "FREE_DRIVER"
+		reasonLabel := "مندوب متاح بدون حساب نشط"
+		if acctStatus == "AT_RISK" {
+			tier = 1
+			reason = "AT_RISK_ACCOUNT"
+			reasonLabel = "من أسفل القائمة (حسابه " + strconv.Itoa(acctOrders) + " طلب فقط)"
+		} else if acctStatus == "ACHIEVED" {
+			tier = 2
+			reason = "ACHIEVED_ACCOUNT"
+			reasonLabel = "حسابه حقّق الـ " + strconv.Itoa(targetVal) + " بالفعل"
+		}
+		if avg <= 0 && tier == 3 {
+			avg = 8
+		}
 		if avg <= 0 {
-			avg = 8.0
+			continue
 		}
 
 		donors = append(donors, donorCandidate{
-			id:          ad.ID,
-			name:        ad.Name,
-			phone:       ad.Phone,
-			imageURL:    ad.PersonalImage,
-			keyNumber:   ad.KeyNumber,
-			avgPerDay:   avg,
-			monthOrders: mOrders,
-			tier:        tier,
-			reason:      reason,
-			reasonLabel: reasonLabel,
-			currentCode: mainCode,
+			id:            ad.ID,
+			name:          ad.Name,
+			phone:         ad.Phone,
+			imageURL:      ad.PersonalImage,
+			keyNumber:     ad.KeyNumber,
+			avgPerDay:     avg,
+			monthOrders:   mOrders,
+			accountOrders: acctOrders,
+			platform:      acctPlatform,
+			tier:          tier,
+			reason:        reason,
+			reasonLabel:   reasonLabel,
+			currentCode:   mainCode,
 		})
 	}
 
-	// Attach up to 3 smartest partner recommendations to active NEEDS_DOUBLE and AT_RISK identifiers
+	// Attach up to 3 smartest partner recommendations to active NEEDS_DOUBLE identifiers
 	for i := range items {
-		if items[i].IsBlocked {
+		if items[i].IsBlocked || items[i].Status != "NEEDS_DOUBLE" {
 			continue
 		}
-		if items[i].Status != "NEEDS_DOUBLE" && items[i].Status != "AT_RISK" {
-			continue
-		}
+		itemPlatform := normalizePlatformKey(items[i].AppName)
 		existingDrivers := make(map[string]bool, len(items[i].Drivers))
 		primaryAvg := 0.0
 		for idx, d := range items[i].Drivers {
@@ -859,12 +899,25 @@ func buildMonthlyTargetReport(
 		if primaryAvg <= 0 {
 			primaryAvg = items[i].CurrentDailyAvg
 		}
+		gapNeeded := items[i].RequiredDailyAvg - primaryAvg
+		if gapNeeded < 1 {
+			gapNeeded = 1
+		}
 
-		candidates := make([]RecommendedPartnerDTO, 0, len(donors))
+		type scoredCandidate struct {
+			dto           RecommendedPartnerDTO
+			samePlatform  bool
+			tier          int
+			hasOrders     bool
+			accountOrders int
+			gapDiff       float64
+		}
+		scored := make([]scoredCandidate, 0, len(donors))
 		for _, dn := range donors {
 			if existingDrivers[dn.id] {
 				continue
 			}
+			samePlat := dn.platform == "" || dn.platform == itemPlatform
 			combined := roundWhole(primaryAvg + dn.avgPerDay)
 			estDays := 0
 			if combined > 0 {
@@ -875,59 +928,65 @@ func buildMonthlyTargetReport(
 			recText := dn.reasonLabel + " • متوسطه " +
 				strconv.Itoa(int(math.Round(dn.avgPerDay))) + " طلب/يوم"
 			if items[i].PrimaryDriverName != "" {
-				recText += " • مع " + items[i].PrimaryDriverName + " = " +
+				recText += " + " + items[i].PrimaryDriverName + " (" + strconv.Itoa(int(math.Round(primaryAvg))) + "/يوم) = " +
 					strconv.Itoa(int(math.Round(combined))) + " طلب/يوم"
 			}
 			if canReach {
-				recText += " ← يقفّلوا التارجت في " + strconv.Itoa(estDays) + " أيام"
+				recText += " ← يقفّلوا الـ " + strconv.Itoa(targetVal) + " في " + strconv.Itoa(estDays) + " أيام"
 			}
 
-			candidates = append(candidates, RecommendedPartnerDTO{
-				EmployeeID:            dn.id,
-				Name:                  dn.name,
-				Phone:                 dn.phone,
-				KeyNumber:             dn.keyNumber,
-				ImageURL:              dn.imageURL,
-				AvgPerDay:             dn.avgPerDay,
-				MonthOrders:           dn.monthOrders,
-				SourceReason:          dn.reason,
-				SourceReasonLabel:     dn.reasonLabel,
-				CurrentIdentifierCode: dn.currentCode,
-				CombinedDailyAvg:      combined,
-				EstimatedDaysToTarget: estDays,
-				CanReachTarget:        canReach,
-				RecommendationText:    recText,
+			scored = append(scored, scoredCandidate{
+				dto: RecommendedPartnerDTO{
+					EmployeeID:            dn.id,
+					Name:                  dn.name,
+					Phone:                 dn.phone,
+					KeyNumber:             dn.keyNumber,
+					ImageURL:              dn.imageURL,
+					AvgPerDay:             dn.avgPerDay,
+					MonthOrders:           dn.monthOrders,
+					SourceReason:          dn.reason,
+					SourceReasonLabel:     dn.reasonLabel,
+					CurrentIdentifierCode: dn.currentCode,
+					CombinedDailyAvg:      combined,
+					EstimatedDaysToTarget: estDays,
+					CanReachTarget:        canReach,
+					RecommendationText:    recText,
+				},
+				samePlatform:  samePlat,
+				tier:          dn.tier,
+				hasOrders:     dn.monthOrders > 0,
+				accountOrders: dn.accountOrders,
+				gapDiff:       math.Abs(dn.avgPerDay - gapNeeded),
 			})
 		}
 
-		// Sort: drivers with actual shifts this month first, then canReach, then ACHIEVED_ACCOUNT -> FREE_DRIVER -> AT_RISK_ACCOUNT, then highest avgPerDay
-		sort.Slice(candidates, func(a, b int) bool {
-			aActive := candidates[a].MonthOrders > 0
-			bActive := candidates[b].MonthOrders > 0
-			if aActive != bActive {
-				return aActive
+		// Sort: same platform first -> working drivers with orders -> Tier 1 (bottom AT_RISK) first -> canReach target -> best complement to gap (e.g. 8/day for 10/day host) -> lowest account orders
+		sort.Slice(scored, func(a, b int) bool {
+			if scored[a].samePlatform != scored[b].samePlatform {
+				return scored[a].samePlatform
 			}
-			if candidates[a].CanReachTarget != candidates[b].CanReachTarget {
-				return candidates[a].CanReachTarget
+			if scored[a].hasOrders != scored[b].hasOrders {
+				return scored[a].hasOrders
 			}
-			tierRank := func(r string) int {
-				switch r {
-				case "ACHIEVED_ACCOUNT":
-					return 1
-				case "FREE_DRIVER":
-					return 2
-				default:
-					return 3
-				}
+			if scored[a].tier != scored[b].tier {
+				return scored[a].tier < scored[b].tier
 			}
-			if tierRank(candidates[a].SourceReason) != tierRank(candidates[b].SourceReason) {
-				return tierRank(candidates[a].SourceReason) < tierRank(candidates[b].SourceReason)
+			if scored[a].dto.CanReachTarget != scored[b].dto.CanReachTarget {
+				return scored[a].dto.CanReachTarget
 			}
-			return candidates[a].AvgPerDay > candidates[b].AvgPerDay
+			if scored[a].gapDiff != scored[b].gapDiff {
+				return scored[a].gapDiff < scored[b].gapDiff
+			}
+			return scored[a].accountOrders < scored[b].accountOrders
 		})
 
-		if len(candidates) > 3 {
-			candidates = candidates[:3]
+		limit := 3
+		if len(scored) < limit {
+			limit = len(scored)
+		}
+		candidates := make([]RecommendedPartnerDTO, 0, limit)
+		for k := 0; k < limit; k++ {
+			candidates = append(candidates, scored[k].dto)
 		}
 		items[i].RecommendedPartners = candidates
 	}
