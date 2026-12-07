@@ -76,6 +76,7 @@ type IdentifierMonthlyTargetDTO struct {
 type MonthlyTargetSummaryDTO struct {
 	Month            string `json:"month"`
 	Target           int    `json:"target"`
+	WorkingDays      int    `json:"working_days"`
 	SingleCap        int    `json:"single_cap"`
 	DoubleCap        int    `json:"double_cap"`
 	DaysInMonth      int    `json:"days_in_month"`
@@ -121,7 +122,7 @@ func round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
-func parseMonthWindowRiyadh(monthParam string, now time.Time) (string, time.Time, time.Time, int, int, int) {
+func parseMonthWindowRiyadh(monthParam string, now time.Time, workingDays int) (string, time.Time, time.Time, int, int, int) {
 	loc := time.FixedZone("Asia/Riyadh", 3*3600)
 	nowRiyadh := now.In(loc)
 
@@ -134,24 +135,41 @@ func parseMonthWindowRiyadh(monthParam string, now time.Time) (string, time.Time
 
 	monthStart := time.Date(year, month, 1, 0, 0, 0, 0, loc)
 	nextMonthStart := monthStart.AddDate(0, 1, 0)
-	daysInMonth := int(nextMonthStart.Sub(monthStart).Hours() / 24)
+	calendarDays := int(nextMonthStart.Sub(monthStart).Hours() / 24)
 
-	var elapsedDays, remainingDays int
+	if workingDays <= 0 || workingDays > calendarDays {
+		workingDays = 26
+		if workingDays > calendarDays {
+			workingDays = calendarDays
+		}
+	}
+
+	var elapsedWorkDays, remainingWorkDays int
 	if year == nowRiyadh.Year() && month == nowRiyadh.Month() {
-		elapsedDays = nowRiyadh.Day()
-		remainingDays = daysInMonth - elapsedDays + 1 // include today's remaining shifts
+		calRemaining := calendarDays - nowRiyadh.Day() + 1 // include today
+		remainingWorkDays = int(math.Round(float64(calRemaining) * float64(workingDays) / float64(calendarDays)))
+		if remainingWorkDays < 1 {
+			remainingWorkDays = 1
+		}
+		if remainingWorkDays > workingDays {
+			remainingWorkDays = workingDays
+		}
+		elapsedWorkDays = workingDays - remainingWorkDays + 1
+		if elapsedWorkDays > workingDays {
+			elapsedWorkDays = workingDays
+		}
 	} else if nextMonthStart.Before(nowRiyadh) || nextMonthStart.Equal(nowRiyadh) {
-		elapsedDays = daysInMonth
-		remainingDays = 0
+		elapsedWorkDays = workingDays
+		remainingWorkDays = 0
 	} else {
-		elapsedDays = 0
-		remainingDays = daysInMonth
+		elapsedWorkDays = 0
+		remainingWorkDays = workingDays
 	}
-	if elapsedDays < 1 {
-		elapsedDays = 1
+	if elapsedWorkDays < 1 {
+		elapsedWorkDays = 1
 	}
 
-	return monthStart.Format("2006-01"), monthStart, nextMonthStart, daysInMonth, elapsedDays, remainingDays
+	return monthStart.Format("2006-01"), monthStart, nextMonthStart, workingDays, elapsedWorkDays, remainingWorkDays
 }
 
 func classifyIdentifierStatus(totalOrders, target, remainingDays, singleCap, doubleCap int, projected int) (string, string, float64, string) {
@@ -191,17 +209,25 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		if targetVal <= 0 || targetVal > 5000 {
 			targetVal = 460
 		}
-		singleCap, _ := strconv.Atoi(c.DefaultQuery("single_cap", "16"))
-		if singleCap <= 0 || singleCap > 100 {
-			singleCap = 16
+		workingDaysParam, _ := strconv.Atoi(c.DefaultQuery("working_days", "26"))
+		if workingDaysParam <= 0 || workingDaysParam > 31 {
+			workingDaysParam = 26
 		}
-		doubleCap, _ := strconv.Atoi(c.DefaultQuery("double_cap", "34"))
+		defaultSingleCap := int(math.Ceil(float64(targetVal) / float64(workingDaysParam)))
+		if defaultSingleCap < 10 {
+			defaultSingleCap = 10
+		}
+		singleCap, _ := strconv.Atoi(c.Query("single_cap"))
+		if singleCap <= 0 || singleCap > 100 {
+			singleCap = defaultSingleCap
+		}
+		doubleCap, _ := strconv.Atoi(c.Query("double_cap"))
 		if doubleCap <= singleCap || doubleCap > 200 {
 			doubleCap = singleCap * 2
 		}
 
-		monthStr, startTime, endTime, daysInMonth, elapsedDays, remainingDays :=
-			parseMonthWindowRiyadh(strings.TrimSpace(c.Query("month")), time.Now())
+		monthStr, startTime, endTime, workingDays, elapsedDays, remainingDays :=
+			parseMonthWindowRiyadh(strings.TrimSpace(c.Query("month")), time.Now(), workingDaysParam)
 		todayRiyadh := time.Now().In(time.FixedZone("Asia/Riyadh", 3*3600)).Format("2006-01-02")
 
 		// 1. Load identifiers (include shared/unassigned branch="" so branch-scoped sessions always resolve Name & ImageURL)
@@ -253,7 +279,7 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 
 		resp := buildMonthlyTargetReport(
 			monthStr, targetVal, singleCap, doubleCap,
-			daysInMonth, elapsedDays, remainingDays,
+			workingDays, elapsedDays, remainingDays,
 			identifiers, sessions, activeDrivers,
 		)
 		// When scoped to a specific branch, hide 0-order identifiers that have no linked driver in this branch
@@ -457,6 +483,7 @@ func buildMonthlyTargetReport(
 	var summary MonthlyTargetSummaryDTO
 	summary.Month = monthStr
 	summary.Target = targetVal
+	summary.WorkingDays = daysInMonth
 	summary.SingleCap = singleCap
 	summary.DoubleCap = doubleCap
 	summary.DaysInMonth = daysInMonth
