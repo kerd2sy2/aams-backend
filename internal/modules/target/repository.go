@@ -26,6 +26,7 @@ type TargetRepository interface {
 	UpdateIdentifier(ctx context.Context, ident *Identifier) error
 	FindIdentifierByIDOrCode(ctx context.Context, idOrCode string) (*Identifier, error)
 	LinkEmployeeToIdentifierCode(ctx context.Context, idOrCode string, employeeID *string) error
+	LinkEmployeeToIdentifierCodeWithMode(ctx context.Context, idOrCode string, employeeID *string, mode string) error
 	GetActiveAssignments(ctx context.Context) (map[string]ActiveAssignmentInfo, error)
 	DeleteIdentifier(ctx context.Context, id uuid.UUID) error
 	DeleteAllIdentifiers(ctx context.Context) error

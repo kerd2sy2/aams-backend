@@ -16,6 +16,7 @@ type TargetService interface {
 	UpdateIdentifier(ctx context.Context, id uuid.UUID, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string) error
 	UpdateIdentifierByIDOrCode(ctx context.Context, idOrCode, name, appName, code string, monthlyTarget, dailyTarget int, isActive bool, accountStatus string, imageURL ...string) error
 	LinkEmployeeToIdentifier(ctx context.Context, idOrCode string, employeeID *string) error
+	LinkEmployeeToIdentifierWithMode(ctx context.Context, idOrCode string, employeeID *string, mode string) error
 	DeleteIdentifier(ctx context.Context, id uuid.UUID) error
 	DeleteAllIdentifiers(ctx context.Context) error
 

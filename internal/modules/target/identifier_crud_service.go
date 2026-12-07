@@ -246,6 +246,10 @@ func (s *targetService) LinkEmployeeToIdentifier(ctx context.Context, idOrCode s
 	return s.targetRepo.LinkEmployeeToIdentifierCode(ctx, idOrCode, employeeID)
 }
 
+func (s *targetService) LinkEmployeeToIdentifierWithMode(ctx context.Context, idOrCode string, employeeID *string, mode string) error {
+	return s.targetRepo.LinkEmployeeToIdentifierCodeWithMode(ctx, idOrCode, employeeID, mode)
+}
+
 func (s *targetService) DeleteIdentifier(ctx context.Context, id uuid.UUID) error {
 	return s.targetRepo.DeleteIdentifier(ctx, id)
 }

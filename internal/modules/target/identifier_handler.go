@@ -220,6 +220,7 @@ func (h *TargetHandler) LinkIdentifierEmployee(c *gin.Context) {
 
 	var body struct {
 		EmployeeID *string `json:"employee_id"`
+		Mode       string  `json:"mode"` // "replace" (default) | "add" | "remove"
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "بيانات غير صالحة"})
@@ -232,8 +233,8 @@ func (h *TargetHandler) LinkIdentifierEmployee(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "المعرف غير موجود"})
 			return
 		}
-		if strings.TrimSpace(ident.Branch) == "" || !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر أو غير مصنف لفرع"})
+		if strings.TrimSpace(ident.Branch) != "" && !strings.EqualFold(strings.TrimSpace(ident.Branch), branchName) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "غير مصرح: المعرف تابع لفرع آخر"})
 			return
 		}
 		if body.EmployeeID != nil && strings.TrimSpace(*body.EmployeeID) != "" {
@@ -250,7 +251,7 @@ func (h *TargetHandler) LinkIdentifierEmployee(c *gin.Context) {
 		}
 	}
 
-	if err := h.targetService.LinkEmployeeToIdentifier(c.Request.Context(), idStr, body.EmployeeID); err != nil {
+	if err := h.targetService.LinkEmployeeToIdentifierWithMode(c.Request.Context(), idStr, body.EmployeeID, body.Mode); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

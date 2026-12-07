@@ -122,9 +122,18 @@ func normalizeTargetAppKey(raw string) string {
 }
 
 func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context, idOrCode string, employeeID *string) error {
+	return r.LinkEmployeeToIdentifierCodeWithMode(ctx, idOrCode, employeeID, "replace")
+}
+
+func (r *gormTargetRepository) LinkEmployeeToIdentifierCodeWithMode(ctx context.Context, idOrCode string, employeeID *string, mode string) error {
 	ident, err := r.FindIdentifierByIDOrCode(ctx, idOrCode)
 	if err != nil || ident == nil {
 		return err
+	}
+
+	normMode := strings.ToLower(strings.TrimSpace(mode))
+	if normMode == "" {
+		normMode = "replace"
 	}
 
 	codeToSet := strings.TrimSpace(ident.Code)
@@ -142,24 +151,7 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 		ApplicationType string    `gorm:"column:application_type"`
 	}
 
-	var targetEmpUUID uuid.UUID
-	if employeeID != nil && strings.TrimSpace(*employeeID) != "" {
-		if parsed, err := uuid.Parse(strings.TrimSpace(*employeeID)); err == nil {
-			targetEmpUUID = parsed
-		}
-	}
-
-	// Step 1: Unlink any OTHER employee(s) currently holding this identifier code (never unlink the target employee itself)
-	var holders []empRow
-	_ = r.db.WithContext(ctx).Table("employees").
-		Select("id, name, assigned_apps, application_id, application_type").
-		Where("deleted_at IS NULL AND (TRIM(application_id) = ? OR assigned_apps LIKE ?)", codeToSet, "%"+codeToSet+"%").
-		Find(&holders).Error
-
-	for _, h := range holders {
-		if targetEmpUUID != uuid.Nil && h.ID == targetEmpUUID {
-			continue
-		}
+	unlinkHolder := func(h empRow) {
 		appsMap := map[string]string{}
 		if strings.HasPrefix(strings.TrimSpace(h.AssignedApps), "{") {
 			_ = json.Unmarshal([]byte(h.AssignedApps), &appsMap)
@@ -201,11 +193,53 @@ func (r *gormTargetRepository) LinkEmployeeToIdentifierCode(ctx context.Context,
 		}
 	}
 
-	// Close any open handover record for this identifier code
-	_ = r.db.WithContext(ctx).Exec(
-		`UPDATE identifier_assignments SET ended_at = ? WHERE identifier_code = ? AND ended_at IS NULL`,
-		now, codeToSet,
-	).Error
+	var targetEmpUUID uuid.UUID
+	if employeeID != nil && strings.TrimSpace(*employeeID) != "" {
+		if parsed, err := uuid.Parse(strings.TrimSpace(*employeeID)); err == nil {
+			targetEmpUUID = parsed
+		}
+	}
+
+	// Mode "remove": unlink ONLY this specific employee from this identifier
+	if normMode == "remove" {
+		if targetEmpUUID == uuid.Nil {
+			return nil
+		}
+		var target empRow
+		if err := r.db.WithContext(ctx).Table("employees").
+			Select("id, name, assigned_apps, application_id, application_type").
+			Where("id = ? AND deleted_at IS NULL", targetEmpUUID).
+			First(&target).Error; err == nil {
+			unlinkHolder(target)
+		}
+		_ = r.db.WithContext(ctx).Exec(
+			`UPDATE identifier_assignments SET ended_at = ? WHERE employee_id = ? AND identifier_code = ? AND ended_at IS NULL`,
+			now, targetEmpUUID.String(), codeToSet,
+		).Error
+		return nil
+	}
+
+	// Step 1 (only in "replace" mode): Unlink any OTHER employee(s) currently holding this identifier code
+	if normMode != "add" {
+		var holders []empRow
+		_ = r.db.WithContext(ctx).Table("employees").
+			Select("id, name, assigned_apps, application_id, application_type").
+			Where("deleted_at IS NULL AND (TRIM(application_id) = ? OR assigned_apps LIKE ?)", codeToSet, "%"+codeToSet+"%").
+			Find(&holders).Error
+
+		for _, h := range holders {
+			if targetEmpUUID != uuid.Nil && h.ID == targetEmpUUID {
+				continue
+			}
+			unlinkHolder(h)
+		}
+
+		// Close any open handover record for this identifier code
+		_ = r.db.WithContext(ctx).Exec(
+			`UPDATE identifier_assignments SET ended_at = ? WHERE identifier_code = ? AND ended_at IS NULL`,
+			now, codeToSet,
+		).Error
+	}
 
 	// If unlinking (empty/nil employee_id), we are done
 	if employeeID == nil || strings.TrimSpace(*employeeID) == "" {
