@@ -840,8 +840,11 @@ func buildMonthlyTargetReport(
 		})
 	}
 
-	// Attach up to 3 smartest partner recommendations to NEEDS_DOUBLE and AT_RISK identifiers
+	// Attach up to 3 smartest partner recommendations to active NEEDS_DOUBLE and AT_RISK identifiers
 	for i := range items {
+		if items[i].IsBlocked {
+			continue
+		}
 		if items[i].Status != "NEEDS_DOUBLE" && items[i].Status != "AT_RISK" {
 			continue
 		}

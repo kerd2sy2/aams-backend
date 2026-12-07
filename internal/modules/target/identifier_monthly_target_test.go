@@ -17,9 +17,9 @@ func TestBuildMonthlyTargetReport_MultiDriverAndSmartPairing(t *testing.T) {
 	idC := uuid.New()
 
 	identifiers := []Identifier{
-		{ID: idA, Name: "يوزر فهد", Code: "K-100", AppName: "KEETA", Branch: "الرياض"},
-		{ID: idB, Name: "يوزر خالد", Code: "K-200", AppName: "KEETA", Branch: "الرياض"},
-		{ID: idC, Name: "يوزر سعد", Code: "K-300", AppName: "NINJA", Branch: "الرياض"},
+		{ID: idA, Name: "يوزر فهد", Code: "K-100", AppName: "KEETA", Branch: "الرياض", IsActive: true},
+		{ID: idB, Name: "يوزر خالد", Code: "K-200", AppName: "KEETA", Branch: "الرياض", IsActive: true},
+		{ID: idC, Name: "يوزر سعد", Code: "K-300", AppName: "NINJA", Branch: "الرياض", IsActive: true},
 	}
 
 	sessions := []monthlySessionRow{
