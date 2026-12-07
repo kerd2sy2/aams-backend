@@ -1,6 +1,7 @@
 package target
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"sort"
@@ -18,6 +19,7 @@ type IdentifierDriverShareDTO struct {
 	Name          string  `json:"name"`
 	Phone         string  `json:"phone,omitempty"`
 	KeyNumber     string  `json:"key_number,omitempty"`
+	ImageURL      string  `json:"image_url,omitempty"`
 	Orders        int     `json:"orders"`
 	Shifts        int     `json:"shifts"`
 	ActiveDays    int     `json:"active_days"`
@@ -31,6 +33,7 @@ type RecommendedPartnerDTO struct {
 	Name                  string  `json:"name"`
 	Phone                 string  `json:"phone,omitempty"`
 	KeyNumber             string  `json:"key_number,omitempty"`
+	ImageURL              string  `json:"image_url,omitempty"`
 	AvgPerDay             float64 `json:"avg_per_day"`
 	MonthOrders           int     `json:"month_orders"`
 	SourceReason          string  `json:"source_reason"` // ACHIEVED_ACCOUNT | FREE_DRIVER | AT_RISK_ACCOUNT
@@ -65,6 +68,7 @@ type IdentifierMonthlyTargetDTO struct {
 	StatusLabel         string                     `json:"status_label"`
 	ActionAdvice        string                     `json:"action_advice"`
 	PrimaryDriverName   string                     `json:"primary_driver_name,omitempty"`
+	PrimaryDriverImage  string                     `json:"primary_driver_image,omitempty"`
 	Drivers             []IdentifierDriverShareDTO `json:"drivers"`
 	RecommendedPartners []RecommendedPartnerDTO    `json:"recommended_partners,omitempty"`
 }
@@ -95,6 +99,7 @@ type monthlySessionRow struct {
 	EmployeeID    string    `gorm:"column:employee_id"`
 	EmployeeName  string    `gorm:"column:employee_name"`
 	EmployeePhone string    `gorm:"column:employee_phone"`
+	EmployeeImage string    `gorm:"column:employee_image"`
 	KeyNumber     string    `gorm:"column:key_number"`
 	ApplicationID string    `gorm:"column:application_id"`
 	AppType       string    `gorm:"column:application_type"`
@@ -106,8 +111,10 @@ type activeDriverRow struct {
 	ID            string `gorm:"column:id"`
 	Name          string `gorm:"column:name"`
 	Phone         string `gorm:"column:phone"`
+	PersonalImage string `gorm:"column:personal_image"`
 	KeyNumber     string `gorm:"column:key_number"`
 	ApplicationID string `gorm:"column:application_id"`
+	AssignedApps  string `gorm:"column:assigned_apps"`
 }
 
 func round1(v float64) float64 {
@@ -210,7 +217,7 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		// 2. Load all work_sessions in the month (scoped by branch when non-global)
 		sessQ := db.WithContext(c.Request.Context()).
 			Table("work_sessions ws").
-			Select("ws.employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(ws.application_id, '')) AS application_id, COALESCE(ws.application_type, '') AS application_type, ws.orders_count, ws.start_time").
+			Select("ws.employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(ws.application_id, '')) AS application_id, COALESCE(ws.application_type, '') AS application_type, ws.orders_count, ws.start_time").
 			Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
 			Where("ws.deleted_at IS NULL AND ws.start_time >= ? AND ws.start_time < ?", startTime, endTime)
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
@@ -226,10 +233,10 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			return
 		}
 
-		// 3. Load active drivers in scope (for smart pairing recommendations)
+		// 3. Load active drivers in scope (for smart pairing recommendations & linked driver display)
 		drvQ := db.WithContext(c.Request.Context()).
 			Table("employees e").
-			Select("e.id, e.name, COALESCE(e.phone, '') AS phone, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(e.application_id, '')) AS application_id").
+			Select("e.id, e.name, COALESCE(e.phone, '') AS phone, COALESCE(e.personal_image, '') AS personal_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(e.application_id, '')) AS application_id, COALESCE(e.assigned_apps, '') AS assigned_apps").
 			Where("e.deleted_at IS NULL AND (e.job_role IS NULL OR e.job_role = '' OR UPPER(e.job_role) = 'DRIVER')").
 			Where("LOWER(COALESCE(e.status, 'active')) NOT IN ('absconded', 'resigned', 'terminated', 'inactive')")
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
@@ -264,6 +271,7 @@ func buildMonthlyTargetReport(
 		id        string
 		name      string
 		phone     string
+		imageURL  string
 		keyNumber string
 		orders    int
 		shifts    int
@@ -281,6 +289,7 @@ func buildMonthlyTargetReport(
 	}
 
 	byCode := make(map[string]*identAgg, len(identifiers))
+	byNameAlias := make(map[string]string, len(identifiers))
 	for i := range identifiers {
 		id := &identifiers[i]
 		codeKey := strings.ToLower(strings.TrimSpace(id.Code))
@@ -293,6 +302,28 @@ func buildMonthlyTargetReport(
 			appName: id.AppName,
 			days:    make(map[string]bool),
 			drivers: make(map[string]*driverAgg),
+		}
+		if nameKey := strings.ToLower(strings.TrimSpace(id.Name)); nameKey != "" && nameKey != codeKey {
+			byNameAlias[nameKey] = codeKey
+		}
+	}
+
+	// Map linked active drivers by identifier code/name (including assigned_apps JSON)
+	linkedDriverByCode := make(map[string]activeDriverRow, len(activeDrivers))
+	for _, ad := range activeDrivers {
+		if k := strings.ToLower(strings.TrimSpace(ad.ApplicationID)); k != "" {
+			linkedDriverByCode[k] = ad
+		}
+		rawAssigned := strings.TrimSpace(ad.AssignedApps)
+		if strings.HasPrefix(rawAssigned, "{") {
+			var parsed map[string]string
+			if err := json.Unmarshal([]byte(rawAssigned), &parsed); err == nil {
+				for _, val := range parsed {
+					if ck := strings.ToLower(strings.TrimSpace(val)); ck != "" {
+						linkedDriverByCode[ck] = ad
+					}
+				}
+			}
 		}
 	}
 
@@ -315,10 +346,14 @@ func buildMonthlyTargetReport(
 				id:        s.EmployeeID,
 				name:      s.EmployeeName,
 				phone:     s.EmployeePhone,
+				imageURL:  s.EmployeeImage,
 				keyNumber: s.KeyNumber,
 				days:      make(map[string]bool),
 			}
 			driverGlobal[empKey] = dg
+		}
+		if dg.imageURL == "" && s.EmployeeImage != "" {
+			dg.imageURL = s.EmployeeImage
 		}
 		dg.orders += s.OrdersCount
 		dg.shifts++
@@ -330,6 +365,9 @@ func buildMonthlyTargetReport(
 		codeKey := strings.ToLower(strings.TrimSpace(s.ApplicationID))
 		if codeKey == "" {
 			continue
+		}
+		if mappedKey, ok := byNameAlias[codeKey]; ok {
+			codeKey = mappedKey
 		}
 		agg, exists := byCode[codeKey]
 		if !exists {
@@ -352,10 +390,14 @@ func buildMonthlyTargetReport(
 				id:        s.EmployeeID,
 				name:      s.EmployeeName,
 				phone:     s.EmployeePhone,
+				imageURL:  s.EmployeeImage,
 				keyNumber: s.KeyNumber,
 				days:      make(map[string]bool),
 			}
 			agg.drivers[empKey] = d
+		}
+		if d.imageURL == "" && s.EmployeeImage != "" {
+			d.imageURL = s.EmployeeImage
 		}
 		d.orders += s.OrdersCount
 		d.shifts++
@@ -405,6 +447,7 @@ func buildMonthlyTargetReport(
 				Name:          d.name,
 				Phone:         d.phone,
 				KeyNumber:     d.keyNumber,
+				ImageURL:      d.imageURL,
 				Orders:        d.orders,
 				Shifts:        d.shifts,
 				ActiveDays:    activeD,
@@ -464,6 +507,23 @@ func buildMonthlyTargetReport(
 		}
 		if len(drvList) > 0 {
 			dto.PrimaryDriverName = drvList[0].Name
+			dto.PrimaryDriverImage = drvList[0].ImageURL
+		} else {
+			// Fallback to currently linked driver (even if 0 sessions recorded yet)
+			if ld, ok := linkedDriverByCode[codeKey]; ok {
+				dto.PrimaryDriverName = ld.Name
+				dto.PrimaryDriverImage = ld.PersonalImage
+			} else if agg.ident != nil {
+				if nk := strings.ToLower(strings.TrimSpace(agg.ident.Name)); nk != "" {
+					if ld, ok := linkedDriverByCode[nk]; ok {
+						dto.PrimaryDriverName = ld.Name
+						dto.PrimaryDriverImage = ld.PersonalImage
+					}
+				}
+			}
+		}
+		if dto.ImageURL == "" && dto.PrimaryDriverImage != "" {
+			dto.ImageURL = dto.PrimaryDriverImage
 		}
 
 		summary.TotalIdentifiers++
@@ -490,6 +550,7 @@ func buildMonthlyTargetReport(
 		id          string
 		name        string
 		phone       string
+		imageURL    string
 		keyNumber   string
 		avgPerDay   float64
 		monthOrders int
@@ -539,6 +600,7 @@ func buildMonthlyTargetReport(
 			id:          ad.ID,
 			name:        ad.Name,
 			phone:       ad.Phone,
+			imageURL:    ad.PersonalImage,
 			keyNumber:   ad.KeyNumber,
 			avgPerDay:   avg,
 			monthOrders: mOrders,
@@ -593,6 +655,7 @@ func buildMonthlyTargetReport(
 				Name:                  dn.name,
 				Phone:                 dn.phone,
 				KeyNumber:             dn.keyNumber,
+				ImageURL:              dn.imageURL,
 				AvgPerDay:             dn.avgPerDay,
 				MonthOrders:           dn.monthOrders,
 				SourceReason:          dn.reason,
