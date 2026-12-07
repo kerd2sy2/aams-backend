@@ -991,8 +991,11 @@ func buildMonthlyTargetReport(
 		items[i].RecommendedPartners = candidates
 	}
 
-	// Sort identifiers descending from highest orders achieved down to lowest
+	// Sort identifiers: active first, blocked always at the bottom; then descending by total orders
 	sort.Slice(items, func(i, j int) bool {
+		if items[i].IsBlocked != items[j].IsBlocked {
+			return !items[i].IsBlocked
+		}
 		if items[i].TotalOrders != items[j].TotalOrders {
 			return items[i].TotalOrders > items[j].TotalOrders
 		}
