@@ -929,17 +929,8 @@ func buildMonthlyTargetReport(
 		items[i].RecommendedPartners = candidates
 	}
 
-	// Sort identifiers by priority: NEEDS_DOUBLE first (closest to target first), then ON_TRACK, then ACHIEVED, then AT_RISK
-	statusOrder := map[string]int{
-		"NEEDS_DOUBLE": 1,
-		"ON_TRACK":     2,
-		"ACHIEVED":     3,
-		"AT_RISK":      4,
-	}
+	// Sort identifiers descending from highest orders achieved down to lowest
 	sort.Slice(items, func(i, j int) bool {
-		if statusOrder[items[i].Status] != statusOrder[items[j].Status] {
-			return statusOrder[items[i].Status] < statusOrder[items[j].Status]
-		}
 		if items[i].TotalOrders != items[j].TotalOrders {
 			return items[i].TotalOrders > items[j].TotalOrders
 		}

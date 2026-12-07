@@ -54,19 +54,22 @@ func TestBuildMonthlyTargetReport_MultiDriverAndSmartPairing(t *testing.T) {
 		t.Fatalf("expected 1 multi-driver identifier, got %d", report.Summary.MultiDriverCount)
 	}
 
-	// First sorted item must be NEEDS_DOUBLE (K-100)
-	first := report.Identifiers[0]
-	if first.Code != "K-100" || first.Status != "NEEDS_DOUBLE" {
-		t.Fatalf("expected K-100 NEEDS_DOUBLE first, got %s (%s)", first.Code, first.Status)
+	// Sorted descending by total orders: K-200 (ACHIEVED) first, K-100 (NEEDS_DOUBLE) second
+	if report.Identifiers[0].Code != "K-200" || report.Identifiers[0].Status != "ACHIEVED" {
+		t.Fatalf("expected K-200 ACHIEVED first, got %s (%s)", report.Identifiers[0].Code, report.Identifiers[0].Status)
 	}
-	if first.TotalOrders != 280 || first.DriversCount != 2 || !first.HasMultipleDrivers {
-		t.Fatalf("expected 280 orders across 2 drivers, got %d orders / %d drivers", first.TotalOrders, first.DriversCount)
+	second := report.Identifiers[1]
+	if second.Code != "K-100" || second.Status != "NEEDS_DOUBLE" {
+		t.Fatalf("expected K-100 NEEDS_DOUBLE second, got %s (%s)", second.Code, second.Status)
 	}
-	if len(first.RecommendedPartners) == 0 {
+	if second.TotalOrders != 280 || second.DriversCount != 2 || !second.HasMultipleDrivers {
+		t.Fatalf("expected 280 orders across 2 drivers, got %d orders / %d drivers", second.TotalOrders, second.DriversCount)
+	}
+	if len(second.RecommendedPartners) == 0 {
 		t.Fatalf("expected partner recommendations for NEEDS_DOUBLE account")
 	}
 	// Top recommendation must be emp-3 (from ACHIEVED account!)
-	if first.RecommendedPartners[0].EmployeeID != "emp-3" || first.RecommendedPartners[0].SourceReason != "ACHIEVED_ACCOUNT" {
-		t.Fatalf("expected emp-3 (ACHIEVED_ACCOUNT) as #1 partner, got %+v", first.RecommendedPartners[0])
+	if second.RecommendedPartners[0].EmployeeID != "emp-3" || second.RecommendedPartners[0].SourceReason != "ACHIEVED_ACCOUNT" {
+		t.Fatalf("expected emp-3 (ACHIEVED_ACCOUNT) as #1 partner, got %+v", second.RecommendedPartners[0])
 	}
 }
