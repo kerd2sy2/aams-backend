@@ -313,10 +313,10 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			return
 		}
 
-		// 2. Load all work_sessions in the month (scoped by branch when non-global)
+		// 2. Load all work_sessions in the month (scoped by branch when non-global; fallback to employee.application_id when ws.application_id is blank)
 		sessQ := db.WithContext(c.Request.Context()).
 			Table("work_sessions ws").
-			Select("TRIM(COALESCE(ws.employee_id, '')) AS employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(ws.application_id, '')) AS application_id, COALESCE(ws.application_type, '') AS application_type, ws.orders_count, ws.start_time").
+			Select("TRIM(COALESCE(ws.employee_id, '')) AS employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, COALESCE(NULLIF(TRIM(COALESCE(ws.application_id, '')), ''), TRIM(COALESCE(e.application_id, ''))) AS application_id, COALESCE(NULLIF(TRIM(COALESCE(ws.application_type, '')), ''), TRIM(COALESCE(e.application_type, ''))) AS application_type, ws.orders_count, ws.start_time").
 			Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
 			Where("ws.deleted_at IS NULL AND ws.start_time >= ? AND ws.start_time < ?", startTime, endTime)
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
