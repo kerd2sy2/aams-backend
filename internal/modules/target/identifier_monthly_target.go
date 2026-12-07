@@ -202,11 +202,12 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 
 		monthStr, startTime, endTime, daysInMonth, elapsedDays, remainingDays :=
 			parseMonthWindowRiyadh(strings.TrimSpace(c.Query("month")), time.Now())
+		todayRiyadh := time.Now().In(time.FixedZone("Asia/Riyadh", 3*3600)).Format("2006-01-02")
 
-		// 1. Load identifiers in scope
+		// 1. Load identifiers (include shared/unassigned branch="" so branch-scoped sessions always resolve Name & ImageURL)
 		identQ := db.WithContext(c.Request.Context()).Model(&Identifier{}).Where("deleted_at IS NULL")
 		if branchName != "" {
-			identQ = identQ.Where("LOWER(TRIM(branch)) = LOWER(TRIM(?))", branchName)
+			identQ = identQ.Where("TRIM(COALESCE(branch, '')) = '' OR LOWER(TRIM(branch)) = LOWER(TRIM(?))", branchName)
 		}
 		var identifiers []Identifier
 		if err := identQ.Order("name ASC").Find(&identifiers).Error; err != nil {
@@ -233,13 +234,14 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			return
 		}
 
-		// 3. Load active drivers in scope (for smart pairing recommendations & linked driver display)
+		// 3. Load strictly ACTIVE drivers in scope (excluding ABSCONDED_RESIGNED, SICK_LEAVE, and anyone on active approved leave)
 		drvQ := db.WithContext(c.Request.Context()).
 			Table("employees e").
 			Select("TRIM(e.id) AS id, e.name, COALESCE(e.phone, '') AS phone, COALESCE(e.personal_image, '') AS personal_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(e.application_id, '')) AS application_id, COALESCE(e.assigned_apps, '') AS assigned_apps").
 			Where("e.deleted_at IS NULL AND COALESCE(e.is_test_account, false) = false").
 			Where("(e.job_role IS NULL OR e.job_role = '' OR UPPER(e.job_role) = 'DRIVER')").
-			Where("LOWER(COALESCE(e.work_status, 'active')) NOT IN ('absconded', 'resigned', 'terminated', 'inactive')")
+			Where("UPPER(TRIM(COALESCE(e.work_status, 'ACTIVE'))) = 'ACTIVE'").
+			Where("NOT EXISTS (SELECT 1 FROM leave_requests lr WHERE lr.employee_id = e.id AND lr.deleted_at IS NULL AND UPPER(COALESCE(lr.status, '')) = 'APPROVED' AND lr.start_date <= ? AND lr.end_date >= ?)", todayRiyadh, todayRiyadh)
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
 			drvQ = drvQ.Where("e.branch_id = ?", *scope.BranchID)
 		} else if branchName != "" {
@@ -254,6 +256,41 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			daysInMonth, elapsedDays, remainingDays,
 			identifiers, sessions, activeDrivers,
 		)
+		// When scoped to a specific branch, hide 0-order identifiers that have no linked driver in this branch
+		if branchName != "" {
+			filtered := make([]IdentifierMonthlyTargetDTO, 0, len(resp.Identifiers))
+			var recalc MonthlyTargetSummaryDTO = resp.Summary
+			recalc.TotalIdentifiers = 0
+			recalc.AchievedCount = 0
+			recalc.OnTrackCount = 0
+			recalc.NeedsDoubleCount = 0
+			recalc.AtRiskCount = 0
+			recalc.MultiDriverCount = 0
+			recalc.TotalOrders = 0
+			for _, it := range resp.Identifiers {
+				if it.TotalOrders == 0 && it.PrimaryDriverName == "" && !strings.EqualFold(strings.TrimSpace(it.Branch), strings.TrimSpace(branchName)) {
+					continue
+				}
+				filtered = append(filtered, it)
+				recalc.TotalIdentifiers++
+				recalc.TotalOrders += it.TotalOrders
+				if it.HasMultipleDrivers {
+					recalc.MultiDriverCount++
+				}
+				switch it.Status {
+				case "ACHIEVED":
+					recalc.AchievedCount++
+				case "ON_TRACK":
+					recalc.OnTrackCount++
+				case "NEEDS_DOUBLE":
+					recalc.NeedsDoubleCount++
+				default:
+					recalc.AtRiskCount++
+				}
+			}
+			resp.Identifiers = filtered
+			resp.Summary = recalc
+		}
 		c.JSON(http.StatusOK, resp)
 	}
 }
@@ -669,8 +706,13 @@ func buildMonthlyTargetReport(
 			})
 		}
 
-		// Sort: canReach first, then ACHIEVED_ACCOUNT -> FREE_DRIVER -> AT_RISK_ACCOUNT, then highest avgPerDay
+		// Sort: drivers with actual shifts this month first, then canReach, then ACHIEVED_ACCOUNT -> FREE_DRIVER -> AT_RISK_ACCOUNT, then highest avgPerDay
 		sort.Slice(candidates, func(a, b int) bool {
+			aActive := candidates[a].MonthOrders > 0
+			bActive := candidates[b].MonthOrders > 0
+			if aActive != bActive {
+				return aActive
+			}
 			if candidates[a].CanReachTarget != candidates[b].CanReachTarget {
 				return candidates[a].CanReachTarget
 			}
