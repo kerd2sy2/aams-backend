@@ -217,7 +217,7 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		// 2. Load all work_sessions in the month (scoped by branch when non-global)
 		sessQ := db.WithContext(c.Request.Context()).
 			Table("work_sessions ws").
-			Select("ws.employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(ws.application_id, '')) AS application_id, COALESCE(ws.application_type, '') AS application_type, ws.orders_count, ws.start_time").
+			Select("TRIM(COALESCE(ws.employee_id, '')) AS employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(ws.application_id, '')) AS application_id, COALESCE(ws.application_type, '') AS application_type, ws.orders_count, ws.start_time").
 			Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
 			Where("ws.deleted_at IS NULL AND ws.start_time >= ? AND ws.start_time < ?", startTime, endTime)
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
@@ -236,9 +236,10 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		// 3. Load active drivers in scope (for smart pairing recommendations & linked driver display)
 		drvQ := db.WithContext(c.Request.Context()).
 			Table("employees e").
-			Select("e.id, e.name, COALESCE(e.phone, '') AS phone, COALESCE(e.personal_image, '') AS personal_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(e.application_id, '')) AS application_id, COALESCE(e.assigned_apps, '') AS assigned_apps").
-			Where("e.deleted_at IS NULL AND (e.job_role IS NULL OR e.job_role = '' OR UPPER(e.job_role) = 'DRIVER')").
-			Where("LOWER(COALESCE(e.status, 'active')) NOT IN ('absconded', 'resigned', 'terminated', 'inactive')")
+			Select("TRIM(e.id) AS id, e.name, COALESCE(e.phone, '') AS phone, COALESCE(e.personal_image, '') AS personal_image, COALESCE(e.key_number, '') AS key_number, TRIM(COALESCE(e.application_id, '')) AS application_id, COALESCE(e.assigned_apps, '') AS assigned_apps").
+			Where("e.deleted_at IS NULL AND COALESCE(e.is_test_account, false) = false").
+			Where("(e.job_role IS NULL OR e.job_role = '' OR UPPER(e.job_role) = 'DRIVER')").
+			Where("LOWER(COALESCE(e.work_status, 'active')) NOT IN ('absconded', 'resigned', 'terminated', 'inactive')")
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
 			drvQ = drvQ.Where("e.branch_id = ?", *scope.BranchID)
 		} else if branchName != "" {
@@ -611,9 +612,9 @@ func buildMonthlyTargetReport(
 		})
 	}
 
-	// Attach up to 3 smartest partner recommendations to each NEEDS_DOUBLE identifier
+	// Attach up to 3 smartest partner recommendations to NEEDS_DOUBLE and AT_RISK identifiers
 	for i := range items {
-		if items[i].Status != "NEEDS_DOUBLE" {
+		if items[i].Status != "NEEDS_DOUBLE" && items[i].Status != "AT_RISK" {
 			continue
 		}
 		existingDrivers := make(map[string]bool, len(items[i].Drivers))
