@@ -135,8 +135,12 @@ type activeDriverRow struct {
 	AssignedApps  string `gorm:"column:assigned_apps"`
 }
 
-func round1(v float64) float64 {
-	return math.Round(v*10) / 10
+func roundWhole(v float64) float64 {
+	return math.Round(v)
+}
+
+func ceilWhole(v float64) float64 {
+	return math.Ceil(v)
 }
 
 func parseMonthWindowRiyadh(monthParam string, now time.Time, workingDays int) (string, time.Time, time.Time, int, int, int) {
@@ -197,17 +201,17 @@ func classifyIdentifierStatus(totalOrders, target, remainingDays, singleCap, dou
 	if remainingDays <= 0 {
 		return "AT_RISK", "انتهى الشهر دون التارجت", float64(remaining), "انتهى الشهر قبل إقفال التارجت"
 	}
-	reqPerDay := float64(remaining) / float64(remainingDays)
+	reqPerDay := ceilWhole(float64(remaining) / float64(remainingDays))
 	if reqPerDay <= float64(singleCap) || projected >= target {
 		return "ON_TRACK", "ماشي تمام بمندوب واحد", reqPerDay, "مندوب واحد كفاية على المعدل الحالي وهيحقّق التارجت"
 	}
 	if reqPerDay <= float64(doubleCap) {
-		perDriver := round1(reqPerDay / 2.0)
-		return "NEEDS_DOUBLE", "نزّل 2 مناديب دلوقتي", reqPerDay,
-			"محتاج " + strconv.FormatFloat(round1(reqPerDay), 'f', 1, 64) + " طلب/يوم — لو نزل 2 مناديب كل واحد يعمل ~" + strconv.FormatFloat(perDriver, 'f', 1, 64) + " طلب هيقفّل الـ " + strconv.Itoa(target)
+		perDriver := int(math.Ceil(reqPerDay / 2.0))
+		return "NEEDS_DOUBLE", "محتاج دعم (نزّل 2 مناديب)", reqPerDay,
+			"محتاج " + strconv.Itoa(int(reqPerDay)) + " طلب/يوم — لو نزل 2 مناديب كل واحد يعمل " + strconv.Itoa(perDriver) + " طلب هيقفّل الـ " + strconv.Itoa(target)
 	}
-	return "AT_RISK", "صعب يلحق التارجت", reqPerDay,
-		"محتاج " + strconv.FormatFloat(round1(reqPerDay), 'f', 1, 64) + " طلب/يوم — ركّز المناديب على الحسابات البرتقالي الأقرب للـ " + strconv.Itoa(target)
+	return "AT_RISK", "محتاج دعم عاجل", reqPerDay,
+		"محتاج " + strconv.Itoa(int(reqPerDay)) + " طلب/يوم — ركّز الدعم على الحسابات البرتقالي الأقرب للـ " + strconv.Itoa(target)
 }
 
 func weekOfMonthFromDay(day int) int {
@@ -661,11 +665,11 @@ func buildMonthlyTargetReport(
 			activeD := len(d.days)
 			avg := 0.0
 			if activeD > 0 {
-				avg = round1(float64(d.orders) / float64(activeD))
+				avg = roundWhole(float64(d.orders) / float64(activeD))
 			}
 			share := 0.0
 			if agg.orders > 0 {
-				share = round1((float64(d.orders) / float64(agg.orders)) * 100.0)
+				share = roundWhole((float64(d.orders) / float64(agg.orders)) * 100.0)
 			}
 			drvList = append(drvList, IdentifierDriverShareDTO{
 				EmployeeID:    d.id,
@@ -692,8 +696,8 @@ func buildMonthlyTargetReport(
 		if remaining < 0 {
 			remaining = 0
 		}
-		pct := round1(math.Min(100, (float64(agg.orders)/float64(targetVal))*100.0))
-		curAvg := round1(float64(agg.orders) / float64(elapsedDays))
+		pct := roundWhole(math.Min(100, (float64(agg.orders)/float64(targetVal))*100.0))
+		curAvg := roundWhole(float64(agg.orders) / float64(elapsedDays))
 		projected := int(math.Round((float64(agg.orders) / float64(elapsedDays)) * float64(daysInMonth)))
 
 		status, statusLabel, reqPerDay, advice := classifyIdentifierStatus(
@@ -713,7 +717,7 @@ func buildMonthlyTargetReport(
 			DriversCount:       len(drvList),
 			HasMultipleDrivers: len(drvList) >= 2,
 			CurrentDailyAvg:    curAvg,
-			RequiredDailyAvg:   round1(reqPerDay),
+			RequiredDailyAvg:   reqPerDay,
 			ProjectedOrders:    projected,
 			Status:             status,
 			StatusLabel:        statusLabel,
@@ -814,7 +818,7 @@ func buildMonthlyTargetReport(
 		avg := 10.0 // baseline estimate for a free active driver with no shifts yet
 		mOrders := 0
 		if dg, ok := driverGlobal[ad.ID]; ok && len(dg.days) > 0 {
-			avg = round1(float64(dg.orders) / float64(len(dg.days)))
+			avg = roundWhole(float64(dg.orders) / float64(len(dg.days)))
 			mOrders = dg.orders
 		}
 		if avg <= 0 {
@@ -858,7 +862,7 @@ func buildMonthlyTargetReport(
 			if existingDrivers[dn.id] {
 				continue
 			}
-			combined := round1(primaryAvg + dn.avgPerDay)
+			combined := roundWhole(primaryAvg + dn.avgPerDay)
 			estDays := 0
 			if combined > 0 {
 				estDays = int(math.Ceil(float64(items[i].RemainingOrders) / combined))
@@ -866,10 +870,10 @@ func buildMonthlyTargetReport(
 			canReach := remainingDays > 0 && estDays > 0 && estDays <= remainingDays
 
 			recText := dn.reasonLabel + " • متوسطه " +
-				strconv.FormatFloat(dn.avgPerDay, 'f', 1, 64) + " طلب/يوم"
+				strconv.Itoa(int(math.Round(dn.avgPerDay))) + " طلب/يوم"
 			if items[i].PrimaryDriverName != "" {
 				recText += " • مع " + items[i].PrimaryDriverName + " = " +
-					strconv.FormatFloat(combined, 'f', 1, 64) + " طلب/يوم"
+					strconv.Itoa(int(math.Round(combined))) + " طلب/يوم"
 			}
 			if canReach {
 				recText += " ← يقفّلوا التارجت في " + strconv.Itoa(estDays) + " أيام"
