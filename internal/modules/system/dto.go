@@ -61,6 +61,8 @@ type DailyEmployeeRow struct {
 	KeyNumber        string  `json:"key_number"`
 	AppType          string  `json:"app_type"`
 	AppName          string  `json:"app_name"`
+	IdentifierCode   string  `json:"identifier_code,omitempty"`
+	IdentifierName   string  `json:"identifier_name,omitempty"`
 	MotorcycleNumber string  `json:"motorcycle_number"`
 	SessionsCount    int     `json:"sessions_count"`
 	OrdersCount      int     `json:"orders_count"`

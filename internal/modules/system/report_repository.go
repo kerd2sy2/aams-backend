@@ -67,7 +67,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 	}
 
 	query := r.db.WithContext(ctx).Table("work_sessions").
-		Select("work_sessions.employee_id, work_sessions.application_id, work_sessions.application_type, work_sessions.app_orders_json, work_sessions.motorcycle_number, work_sessions.orders_count, work_sessions.distance, work_sessions.fuel_cost, work_sessions.start_time, work_sessions.end_time, work_sessions.status, work_sessions.review_notes, work_sessions.is_reviewed, employees.name as employee_name, employees.key_number, employees.application_type as emp_application_type, branches.name as branch_name").
+		Select("work_sessions.employee_id, work_sessions.application_id, work_sessions.application_type, work_sessions.app_orders_json, work_sessions.motorcycle_number, work_sessions.orders_count, work_sessions.distance, work_sessions.fuel_cost, work_sessions.start_time, work_sessions.end_time, work_sessions.status, work_sessions.review_notes, work_sessions.is_reviewed, employees.name as employee_name, employees.key_number, employees.application_id as emp_application_id, employees.application_type as emp_application_type, branches.name as branch_name").
 		Joins("LEFT JOIN employees ON employees.id = work_sessions.employee_id").
 		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
 		Where("work_sessions.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false")
@@ -93,6 +93,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 		ApplicationID      string     `gorm:"column:application_id"`
 		ApplicationType    string     `gorm:"column:application_type"`
 		AppOrdersJSON      string     `gorm:"column:app_orders_json"`
+		EmpApplicationID   string     `gorm:"column:emp_application_id"`
 		EmpApplicationType string     `gorm:"column:emp_application_type"`
 		MotorcycleNumber   string     `gorm:"column:motorcycle_number"`
 		OrdersCount        int        `gorm:"column:orders_count"`
@@ -107,6 +108,56 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 
 	if err := query.Scan(&rows).Error; err != nil {
 		return nil, err
+	}
+
+	// Build identifier code/ninja_id/name -> display name lookup
+	identNameByKey := make(map[string]string)
+	var identRows []struct {
+		Code    string `gorm:"column:code"`
+		NinjaID string `gorm:"column:ninja_id"`
+		Name    string `gorm:"column:name"`
+	}
+	if err := r.db.WithContext(ctx).Table("identifiers").
+		Select("code, ninja_id, name").
+		Where("deleted_at IS NULL").
+		Scan(&identRows).Error; err == nil {
+		for _, idr := range identRows {
+			display := strings.TrimSpace(idr.Name)
+			if display == "" {
+				display = strings.TrimSpace(idr.Code)
+			}
+			if display == "" {
+				display = strings.TrimSpace(idr.NinjaID)
+			}
+			if display == "" {
+				continue
+			}
+			for _, k := range []string{idr.Code, idr.NinjaID, idr.Name} {
+				kNorm := strings.ToLower(strings.TrimSpace(k))
+				if kNorm != "" {
+					if _, exists := identNameByKey[kNorm]; !exists {
+						identNameByKey[kNorm] = display
+					}
+				}
+			}
+		}
+	}
+	resolveIdentifierName := func(rawID string) string {
+		trimmed := strings.TrimSpace(rawID)
+		if trimmed == "" {
+			return ""
+		}
+		if name, ok := identNameByKey[strings.ToLower(trimmed)]; ok && name != "" {
+			return name
+		}
+		return trimmed
+	}
+
+	type dailyAppOrderEntry struct {
+		AppType     string `json:"app_type"`
+		AppName     string `json:"app_name"`
+		AppID       string `json:"app_id"`
+		OrdersCount int    `json:"orders_count"`
 	}
 
 	appSummaryMap := make(map[string]*DailyAppSummary)
@@ -128,7 +179,92 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 			dur = fmt.Sprintf("%.1f ساعة", d.Hours())
 		}
 
+		// Expand multi-identifier shifts from app_orders_json into separate rows
+		var splitEntries []dailyAppOrderEntry
+		if trimmed := strings.TrimSpace(row.AppOrdersJSON); trimmed != "" {
+			var parsed []dailyAppOrderEntry
+			if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+				for _, e := range parsed {
+					if strings.TrimSpace(e.AppID) != "" || strings.TrimSpace(e.AppType) != "" || e.OrdersCount > 0 {
+						splitEntries = append(splitEntries, e)
+					}
+				}
+			}
+		}
+
+		if len(splitEntries) > 1 {
+			for idx, entry := range splitEntries {
+				appCandidate := strings.TrimSpace(entry.AppType)
+				if appCandidate == "" {
+					appCandidate = strings.TrimSpace(entry.AppName)
+				}
+				appType, appName := normalizeDailyApp(appCandidate, "", row.EmpApplicationType)
+				identCode := strings.TrimSpace(entry.AppID)
+				if identCode == "" {
+					identCode = strings.TrimSpace(row.ApplicationID)
+				}
+				if identCode == "" {
+					identCode = strings.TrimSpace(row.EmpApplicationID)
+				}
+				rowDist := 0.0
+				rowFuel := 0.0
+				rowSess := 0
+				if idx == 0 {
+					rowDist = row.Distance
+					rowFuel = row.FuelCost
+					rowSess = 1
+				}
+				empRow := DailyEmployeeRow{
+					EmployeeID:       row.EmployeeID,
+					EmployeeName:     row.EmployeeName,
+					BranchName:       row.BranchName,
+					KeyNumber:        row.KeyNumber,
+					AppType:          appType,
+					AppName:          appName,
+					IdentifierCode:   identCode,
+					IdentifierName:   resolveIdentifierName(identCode),
+					MotorcycleNumber: row.MotorcycleNumber,
+					SessionsCount:    rowSess,
+					OrdersCount:      entry.OrdersCount,
+					TotalOrders:      entry.OrdersCount,
+					Distance:         rowDist,
+					TotalKM:          rowDist,
+					FuelCost:         rowFuel,
+					TotalFuel:        rowFuel,
+					WorkingDuration:  dur,
+					Status:           row.Status,
+					ReviewNotes:      row.ReviewNotes,
+					IsReviewed:       row.IsReviewed,
+				}
+				resp.Employees = append(resp.Employees, empRow)
+
+				if _, ok := appSummaryMap[appType]; !ok {
+					appSummaryMap[appType] = &DailyAppSummary{
+						AppType: appType,
+						AppName: appName,
+					}
+					appDriversMap[appType] = make(map[string]bool)
+				}
+				s := appSummaryMap[appType]
+				s.TotalOrders += entry.OrdersCount
+				s.TotalKM += rowDist
+				s.TotalFuel += rowFuel
+				if row.EmployeeID != "" && !appDriversMap[appType][row.EmployeeID] {
+					appDriversMap[appType][row.EmployeeID] = true
+					s.Count++
+				}
+			}
+			continue
+		}
+
 		appType, appName := normalizeDailyApp(row.ApplicationType, row.AppOrdersJSON, row.EmpApplicationType)
+		identCode := strings.TrimSpace(row.ApplicationID)
+		if len(splitEntries) == 1 && strings.TrimSpace(splitEntries[0].AppID) != "" {
+			identCode = strings.TrimSpace(splitEntries[0].AppID)
+		}
+		if identCode == "" {
+			identCode = strings.TrimSpace(row.EmpApplicationID)
+		}
 
 		empRow := DailyEmployeeRow{
 			EmployeeID:       row.EmployeeID,
@@ -137,6 +273,8 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 			KeyNumber:        row.KeyNumber,
 			AppType:          appType,
 			AppName:          appName,
+			IdentifierCode:   identCode,
+			IdentifierName:   resolveIdentifierName(identCode),
 			MotorcycleNumber: row.MotorcycleNumber,
 			SessionsCount:    1,
 			OrdersCount:      row.OrdersCount,

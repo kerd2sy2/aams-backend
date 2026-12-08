@@ -199,25 +199,20 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 	})
 
 	// Title row
-	_ = f.MergeCell(sheet, "A1", "K1")
+	_ = f.MergeCell(sheet, "A1", "I1")
 	_ = f.SetCellValue(sheet, "A1", fmt.Sprintf("التقرير اليومي للعمليات — %s", rep.Date))
-	_ = f.SetCellStyle(sheet, "A1", "K1", titleStyle)
+	_ = f.SetCellStyle(sheet, "A1", "I1", titleStyle)
 	_ = f.SetRowHeight(sheet, 1, 30)
 
 	// Header row
-	headers := []string{"رقم المفتاح", "المندوب", "الفرع", "التطبيق", "الدباب", "الطلبات", "المسافة (كم)", "الوقود (ر.س)", "مدة العمل", "الحالة", "سبب الغياب / ملاحظات"}
+	headers := []string{"رقم المفتاح", "المندوب", "الفرع", "التطبيق", "اسم المعرف", "الدباب", "الطلبات", "الوقود (ر.س)", "ملاحظات"}
 	for i, h := range headers {
 		col, _ := excelize.ColumnNumberToName(i + 1)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("%s2", col), h)
 	}
-	_ = f.SetCellStyle(sheet, "A2", "K2", headerStyle)
+	_ = f.SetCellStyle(sheet, "A2", "I2", headerStyle)
 	_ = f.SetRowHeight(sheet, 2, 24)
 
-	statusAr := map[string]string{
-		"ACTIVE":    "نشط",
-		"COMPLETED": "مكتمل",
-		"CANCELLED": "ملغي",
-	}
 	absentStatusAr := map[string]string{
 		"absent":              "غياب",
 		"excused":             "غياب بعذر",
@@ -235,12 +230,10 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		EmployeeName     string
 		BranchName       string
 		AppName          string
+		IdentifierName   string
 		MotorcycleNumber string
 		OrdersCount      int
-		Distance         float64
 		FuelCost         float64
-		WorkingDuration  string
-		StatusLabel      string
 		Notes            string
 	}
 
@@ -252,15 +245,19 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 	}
 
 	combined := make([]unifiedExportRow, 0, len(rep.Employees)+len(rep.AbsentEmployees))
-	workingCount := 0
+	presentEmpIDs := make(map[string]bool, len(rep.Employees))
+	workingFallbackCount := 0
 	for _, e := range rep.Employees {
 		// If the driver is marked absent and has a zero-activity placeholder session, show only the absent row.
 		if absentEmpIDs[e.EmployeeID] && e.OrdersCount == 0 && e.Distance == 0 && e.FuelCost == 0 {
 			continue
 		}
-		st := statusAr[e.Status]
-		if st == "" {
-			st = e.Status
+		identName := strings.TrimSpace(e.IdentifierName)
+		if identName == "" {
+			identName = strings.TrimSpace(e.IdentifierCode)
+		}
+		if identName == "" {
+			identName = "—"
 		}
 		combined = append(combined, unifiedExportRow{
 			IsAbsent:         false,
@@ -268,16 +265,19 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 			EmployeeName:     e.EmployeeName,
 			BranchName:       e.BranchName,
 			AppName:          e.AppName,
+			IdentifierName:   identName,
 			MotorcycleNumber: e.MotorcycleNumber,
 			OrdersCount:      e.OrdersCount,
-			Distance:         e.Distance,
 			FuelCost:         e.FuelCost,
-			WorkingDuration:  e.WorkingDuration,
-			StatusLabel:      st,
-			Notes:            strings.TrimSpace(e.ReviewNotes),
+			Notes:            "",
 		})
-		workingCount++
+		if e.EmployeeID != "" {
+			presentEmpIDs[e.EmployeeID] = true
+		} else {
+			workingFallbackCount++
+		}
 	}
+	workingCount := len(presentEmpIDs) + workingFallbackCount
 
 	for _, a := range rep.AbsentEmployees {
 		st := absentStatusAr[strings.ToLower(strings.TrimSpace(a.Status))]
@@ -285,8 +285,13 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 			st = "غياب"
 		}
 		reason := strings.TrimSpace(a.Reason)
-		if reason == "" {
-			reason = "—"
+		noteText := st
+		if reason != "" {
+			if strings.Contains(reason, "غياب") || strings.Contains(reason, "إجازة") || strings.Contains(reason, "اجازة") {
+				noteText = reason
+			} else {
+				noteText = fmt.Sprintf("%s — %s", st, reason)
+			}
 		}
 		moto := strings.TrimSpace(a.MotorcycleNumber)
 		if moto == "" {
@@ -298,13 +303,11 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 			EmployeeName:     a.EmployeeName,
 			BranchName:       a.BranchName,
 			AppName:          "لا يوجد",
+			IdentifierName:   "لا يوجد",
 			MotorcycleNumber: moto,
 			OrdersCount:      0,
-			Distance:         0,
 			FuelCost:         0,
-			WorkingDuration:  "—",
-			StatusLabel:      st,
-			Notes:            reason,
+			Notes:            noteText,
 		})
 	}
 
@@ -326,43 +329,38 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		_ = f.SetCellValue(sheet, fmt.Sprintf("B%d", rowIdx), sanitizeSpreadsheetCell(r.EmployeeName))
 		_ = f.SetCellValue(sheet, fmt.Sprintf("C%d", rowIdx), sanitizeSpreadsheetCell(r.BranchName))
 		_ = f.SetCellValue(sheet, fmt.Sprintf("D%d", rowIdx), sanitizeSpreadsheetCell(r.AppName))
-		_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), sanitizeSpreadsheetCell(r.MotorcycleNumber))
-		_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), r.OrdersCount)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), r.Distance)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), sanitizeSpreadsheetCell(r.IdentifierName))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), sanitizeSpreadsheetCell(r.MotorcycleNumber))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), r.OrdersCount)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), r.FuelCost)
-		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), sanitizeSpreadsheetCell(r.WorkingDuration))
-		_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), sanitizeSpreadsheetCell(r.StatusLabel))
-		_ = f.SetCellValue(sheet, fmt.Sprintf("K%d", rowIdx), sanitizeSpreadsheetCell(r.Notes))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), sanitizeSpreadsheetCell(r.Notes))
 		if r.IsAbsent {
-			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), absentCellStyle)
+			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), absentCellStyle)
 			_ = f.SetRowHeight(sheet, rowIdx, 22)
 		} else {
-			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), cellStyle)
+			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), cellStyle)
 			_ = f.SetRowHeight(sheet, rowIdx, 20)
 		}
 		rowIdx++
 	}
 
 	// Totals row
-	_ = f.MergeCell(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("E%d", rowIdx))
+	_ = f.MergeCell(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("F%d", rowIdx))
 	totalLabel := fmt.Sprintf("الإجمالي (%d مندوب)", workingCount)
 	if len(rep.AbsentEmployees) > 0 {
 		totalLabel = fmt.Sprintf("الإجمالي (%d حاضر • %d غياب)", workingCount, len(rep.AbsentEmployees))
 	}
 	_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), totalLabel)
-	_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), rep.TotalOrders)
-	_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), rep.TotalKM)
+	_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), rep.TotalOrders)
 	_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), rep.TotalFuel)
 	_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), "")
-	_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), "")
-	_ = f.SetCellValue(sheet, fmt.Sprintf("K%d", rowIdx), "")
-	_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), totalStyle)
+	_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), totalStyle)
 	_ = f.SetRowHeight(sheet, rowIdx, 24)
 	_ = absentHeaderStyle
 
 	colWidths := map[string]float64{
-		"A": 12, "B": 28, "C": 16, "D": 15, "E": 14,
-		"F": 12, "G": 15, "H": 15, "I": 14, "J": 18, "K": 34,
+		"A": 12, "B": 28, "C": 16, "D": 14, "E": 26,
+		"F": 14, "G": 12, "H": 15, "I": 34,
 	}
 	for col, w := range colWidths {
 		_ = f.SetColWidth(sheet, col, col, w)
