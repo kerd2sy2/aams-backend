@@ -160,6 +160,9 @@ func (r *gormCustodyRepository) FindLogs(ctx context.Context, filter CustodyLogF
 	if filter.ActionType != "" {
 		query = query.Where("action_type = ?", filter.ActionType)
 	}
+	if filter.Category != "" {
+		query = query.Where("category = ?", filter.Category)
+	}
 	if filter.CreatedBy != "" {
 		searchTerm := "%" + database.EscapeLike(filter.CreatedBy) + "%"
 		query = query.Where("admin_name LIKE ? OR admin_username LIKE ?", searchTerm, searchTerm)

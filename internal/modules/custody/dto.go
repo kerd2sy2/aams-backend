@@ -90,6 +90,7 @@ type CustodyLogFilter struct {
 	StartDate  string `form:"start_date"`
 	EndDate    string `form:"end_date"`
 	ActionType string `form:"action_type"`
+	Category   string `form:"category"`
 	CreatedBy  string `form:"created_by"`
 	Page       int    `form:"page,default=1"`
 	Limit      int    `form:"limit,default=50"`
