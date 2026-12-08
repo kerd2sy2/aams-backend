@@ -114,7 +114,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 
 	workedEmpIDs := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		if row.EmployeeID != "" {
+		if row.EmployeeID != "" && (row.OrdersCount > 0 || row.Distance > 0 || row.FuelCost > 0) {
 			workedEmpIDs[row.EmployeeID] = true
 		}
 		resp.TotalOrders += row.OrdersCount
