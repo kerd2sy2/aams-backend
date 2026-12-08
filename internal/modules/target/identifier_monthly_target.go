@@ -121,8 +121,51 @@ type monthlySessionRow struct {
 	KeyNumber     string    `gorm:"column:key_number"`
 	ApplicationID string    `gorm:"column:application_id"`
 	AppType       string    `gorm:"column:application_type"`
+	AppOrdersJSON string    `gorm:"column:app_orders_json"`
 	OrdersCount   int       `gorm:"column:orders_count"`
 	StartTime     time.Time `gorm:"column:start_time"`
+}
+
+type sessionAppOrderItem struct {
+	AppType     string `json:"app_type"`
+	AppID       string `json:"app_id"`
+	OrdersCount int    `json:"orders_count"`
+}
+
+// expandSessionAppOrders splits multi-identifier/multi-app work_sessions using app_orders_json
+// so every identifier gets its exact own orders instead of dumping the combined total onto the first identifier.
+func expandSessionAppOrders(rows []monthlySessionRow) []monthlySessionRow {
+	out := make([]monthlySessionRow, 0, len(rows))
+	for _, r := range rows {
+		raw := strings.TrimSpace(r.AppOrdersJSON)
+		if strings.HasPrefix(raw, "[") {
+			var entries []sessionAppOrderItem
+			if err := json.Unmarshal([]byte(raw), &entries); err == nil && len(entries) > 0 {
+				expandedAny := false
+				for _, e := range entries {
+					if e.OrdersCount <= 0 {
+						continue
+					}
+					item := r
+					if id := strings.TrimSpace(e.AppID); id != "" {
+						item.ApplicationID = id
+					}
+					if at := strings.TrimSpace(e.AppType); at != "" {
+						item.AppType = at
+					}
+					item.OrdersCount = e.OrdersCount
+					item.AppOrdersJSON = ""
+					out = append(out, item)
+					expandedAny = true
+				}
+				if expandedAny {
+					continue
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 type activeDriverRow struct {
@@ -340,7 +383,7 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		// 2. Load all work_sessions in the month (scoped by branch when non-global; fallback to employee.application_id when ws.application_id is blank)
 		sessQ := db.WithContext(c.Request.Context()).
 			Table("work_sessions ws").
-			Select("TRIM(COALESCE(ws.employee_id, '')) AS employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, COALESCE(NULLIF(TRIM(COALESCE(ws.application_id, '')), ''), TRIM(COALESCE(e.application_id, ''))) AS application_id, COALESCE(NULLIF(TRIM(COALESCE(ws.application_type, '')), ''), TRIM(COALESCE(e.application_type, ''))) AS application_type, ws.orders_count, ws.start_time").
+			Select("TRIM(COALESCE(ws.employee_id, '')) AS employee_id, COALESCE(e.name, '') AS employee_name, COALESCE(e.phone, '') AS employee_phone, COALESCE(e.personal_image, '') AS employee_image, COALESCE(e.key_number, '') AS key_number, COALESCE(NULLIF(TRIM(COALESCE(ws.application_id, '')), ''), TRIM(COALESCE(e.application_id, ''))) AS application_id, COALESCE(NULLIF(TRIM(COALESCE(ws.application_type, '')), ''), TRIM(COALESCE(e.application_type, ''))) AS application_type, COALESCE(ws.app_orders_json, '') AS app_orders_json, ws.orders_count, ws.start_time").
 			Joins("LEFT JOIN employees e ON e.id = ws.employee_id").
 			Where("ws.deleted_at IS NULL AND ws.start_time >= ? AND ws.start_time < ?", startTime, endTime)
 		if !scope.IsGlobal && scope.BranchID != nil && *scope.BranchID != uuid.Nil {
@@ -350,11 +393,12 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 				Where("LOWER(TRIM(b.name)) = LOWER(TRIM(?))", branchName)
 		}
 
-		var sessions []monthlySessionRow
-		if err := sessQ.Find(&sessions).Error; err != nil {
+		var rawSessions []monthlySessionRow
+		if err := sessQ.Find(&rawSessions).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "تعذر تجميع طلبات الشهر"})
 			return
 		}
+		sessions := expandSessionAppOrders(rawSessions)
 
 		// 3. Load strictly ACTIVE drivers in scope (excluding ABSCONDED_RESIGNED, SICK_LEAVE, and anyone on active approved leave)
 		drvQ := db.WithContext(c.Request.Context()).

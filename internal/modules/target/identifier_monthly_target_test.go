@@ -73,3 +73,47 @@ func TestBuildMonthlyTargetReport_MultiDriverAndSmartPairing(t *testing.T) {
 		t.Fatalf("expected same-platform or AT_RISK donor as #1 partner, got %+v", second.RecommendedPartners[0])
 	}
 }
+
+func TestExpandSessionAppOrders_SplitsMultiIdentifierSession(t *testing.T) {
+	loc := time.FixedZone("Asia/Riyadh", 3*3600)
+	day := time.Date(2026, 12, 6, 10, 0, 0, 0, loc)
+	raw := []monthlySessionRow{
+		{
+			EmployeeID:    "emp-1",
+			EmployeeName:  "الزيادي",
+			ApplicationID: "مستر هانى - فرى لانسر",
+			AppType:       "keeta",
+			OrdersCount:   37,
+			AppOrdersJSON: `[{"app_type":"keeta","app_id":"مستر هانى - فرى لانسر","orders_count":6},{"app_type":"keeta","app_id":"1778436540480028","orders_count":31}]`,
+			StartTime:     day,
+		},
+		{
+			EmployeeID:    "emp-2",
+			EmployeeName:  "محمود عاشور",
+			ApplicationID: "1795528541257474",
+			AppType:       "keeta",
+			OrdersCount:   19,
+			AppOrdersJSON: `[{"app_type":"keeta","app_id":"مستر هانى - فرى لانسر","orders_count":11},{"app_type":"keeta","app_id":"1795528541257474","orders_count":8}]`,
+			StartTime:     day,
+		},
+	}
+
+	expanded := expandSessionAppOrders(raw)
+	if len(expanded) != 4 {
+		t.Fatalf("expected 4 expanded entries, got %d", len(expanded))
+	}
+
+	totals := map[string]int{}
+	for _, r := range expanded {
+		totals[r.ApplicationID] += r.OrdersCount
+	}
+	if totals["مستر هانى - فرى لانسر"] != 17 {
+		t.Fatalf("expected 17 for مستر هانى, got %d", totals["مستر هانى - فرى لانسر"])
+	}
+	if totals["1778436540480028"] != 31 {
+		t.Fatalf("expected 31 for 1778436540480028, got %d", totals["1778436540480028"])
+	}
+	if totals["1795528541257474"] != 8 {
+		t.Fatalf("expected 8 for 1795528541257474, got %d", totals["1795528541257474"])
+	}
+}
