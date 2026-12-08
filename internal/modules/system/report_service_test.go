@@ -92,3 +92,18 @@ func TestExportDailyReport_SortsByKeyNumberSplitsIdentifiersAndFormatsNotes(t *t
 		t.Fatalf("unexpected totals label: %q", rows[7][0])
 	}
 }
+
+func TestClassifyAbsenceCategory(t *testing.T) {
+	if got := classifyAbsenceCategory("sick_leave", "إجازة مرضية"); got != "sick" {
+		t.Fatalf("sick_leave -> %q, want sick", got)
+	}
+	if got := classifyAbsenceCategory("excused", "مريض"); got != "sick" {
+		t.Fatalf("excused+مريض -> %q, want sick", got)
+	}
+	if got := classifyAbsenceCategory("absent", "إجازة رسمية / طارئة"); got != "leave" {
+		t.Fatalf("absent+إجازة -> %q, want leave", got)
+	}
+	if got := classifyAbsenceCategory("absent", "غياب بدون إذن"); got != "absent" {
+		t.Fatalf("absent+بدون إذن -> %q, want absent", got)
+	}
+}

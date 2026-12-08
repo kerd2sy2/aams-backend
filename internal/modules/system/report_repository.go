@@ -342,11 +342,13 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 		Status           string `gorm:"column:status"`
 		Note             string `gorm:"column:note"`
 	}
+	absentSeenIDs := make(map[string]bool)
 	if err := absQ.Order("branches.name ASC, employees.name ASC").Scan(&absentRows).Error; err == nil {
 		for _, a := range absentRows {
-			if workedEmpIDs[a.EmployeeID] {
+			if workedEmpIDs[a.EmployeeID] || absentSeenIDs[a.EmployeeID] {
 				continue
 			}
+			absentSeenIDs[a.EmployeeID] = true
 			resp.AbsentEmployees = append(resp.AbsentEmployees, DailyAbsentRow{
 				EmployeeID:       a.EmployeeID,
 				EmployeeName:     a.EmployeeName,
@@ -355,6 +357,88 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 				MotorcycleNumber: a.MotorcycleNumber,
 				Status:           strings.TrimSpace(a.Status),
 				Reason:           strings.TrimSpace(a.Note),
+			})
+		}
+	}
+
+	// Include employees with approved leave_requests covering this date
+	leaveQ := r.db.WithContext(ctx).Table("leave_requests").
+		Select("leave_requests.employee_id, leave_requests.leave_type, leave_requests.reason, employees.name as employee_name, employees.key_number, employees.motorcycle_number, branches.name as branch_name").
+		Joins("JOIN employees ON employees.id = leave_requests.employee_id").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("leave_requests.deleted_at IS NULL AND UPPER(COALESCE(leave_requests.status, '')) = 'APPROVED' AND leave_requests.start_date <= ? AND leave_requests.end_date >= ? AND employees.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false", dateStr, dateStr)
+	if branchID != nil {
+		leaveQ = leaveQ.Where("employees.branch_id = ?", *branchID)
+	}
+	var leaveRows []struct {
+		EmployeeID       string `gorm:"column:employee_id"`
+		EmployeeName     string `gorm:"column:employee_name"`
+		BranchName       string `gorm:"column:branch_name"`
+		KeyNumber        string `gorm:"column:key_number"`
+		MotorcycleNumber string `gorm:"column:motorcycle_number"`
+		LeaveType        string `gorm:"column:leave_type"`
+		Reason           string `gorm:"column:reason"`
+	}
+	if err := leaveQ.Order("branches.name ASC, employees.name ASC").Scan(&leaveRows).Error; err == nil {
+		for _, lr := range leaveRows {
+			if workedEmpIDs[lr.EmployeeID] || absentSeenIDs[lr.EmployeeID] {
+				continue
+			}
+			absentSeenIDs[lr.EmployeeID] = true
+			st := "leave"
+			ltLow := strings.ToLower(strings.TrimSpace(lr.LeaveType))
+			if strings.Contains(ltLow, "sick") || strings.Contains(lr.LeaveType, "مرض") {
+				st = "sick_leave"
+			}
+			reason := strings.TrimSpace(lr.Reason)
+			if reason == "" {
+				if st == "sick_leave" {
+					reason = "إجازة مرضية"
+				} else {
+					reason = "إجازة"
+				}
+			}
+			resp.AbsentEmployees = append(resp.AbsentEmployees, DailyAbsentRow{
+				EmployeeID:       lr.EmployeeID,
+				EmployeeName:     lr.EmployeeName,
+				BranchName:       lr.BranchName,
+				KeyNumber:        lr.KeyNumber,
+				MotorcycleNumber: lr.MotorcycleNumber,
+				Status:           st,
+				Reason:           reason,
+			})
+		}
+	}
+
+	// Include employees whose current work_status is SICK_LEAVE
+	sickQ := r.db.WithContext(ctx).Table("employees").
+		Select("employees.id as employee_id, employees.name as employee_name, employees.key_number, employees.motorcycle_number, branches.name as branch_name").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("employees.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false AND UPPER(COALESCE(employees.work_status, '')) = 'SICK_LEAVE'")
+	if branchID != nil {
+		sickQ = sickQ.Where("employees.branch_id = ?", *branchID)
+	}
+	var sickRows []struct {
+		EmployeeID       string `gorm:"column:employee_id"`
+		EmployeeName     string `gorm:"column:employee_name"`
+		BranchName       string `gorm:"column:branch_name"`
+		KeyNumber        string `gorm:"column:key_number"`
+		MotorcycleNumber string `gorm:"column:motorcycle_number"`
+	}
+	if err := sickQ.Order("branches.name ASC, employees.name ASC").Scan(&sickRows).Error; err == nil {
+		for _, sr := range sickRows {
+			if workedEmpIDs[sr.EmployeeID] || absentSeenIDs[sr.EmployeeID] {
+				continue
+			}
+			absentSeenIDs[sr.EmployeeID] = true
+			resp.AbsentEmployees = append(resp.AbsentEmployees, DailyAbsentRow{
+				EmployeeID:       sr.EmployeeID,
+				EmployeeName:     sr.EmployeeName,
+				BranchName:       sr.BranchName,
+				KeyNumber:        sr.KeyNumber,
+				MotorcycleNumber: sr.MotorcycleNumber,
+				Status:           "sick_leave",
+				Reason:           "إجازة مرضية",
 			})
 		}
 	}

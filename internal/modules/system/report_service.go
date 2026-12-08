@@ -122,6 +122,26 @@ func (s *reportService) GetDailyReport(ctx context.Context, dateStr string, bran
 	return s.repo.GetDailyReport(ctx, dateStr, branchID)
 }
 
+func classifyAbsenceCategory(status, reason string) string {
+	st := strings.ToLower(strings.TrimSpace(status))
+	rs := strings.TrimSpace(reason)
+
+	// 1. Sick (Light Yellow)
+	if st == "sick" || st == "sick_leave" || st == "sick_without_report" ||
+		strings.Contains(rs, "مريض") || strings.Contains(rs, "مرض") || strings.Contains(rs, "مستشفى") {
+		return "sick"
+	}
+
+	// 2. Leave / Excused (Light Green)
+	if st == "leave" || st == "off" || st == "excused" || st == "annual" || st == "annual_leave" || st == "emergency" ||
+		strings.Contains(rs, "إجازة") || strings.Contains(rs, "اجازة") {
+		return "leave"
+	}
+
+	// 3. Unexcused absence (Light Red)
+	return "absent"
+}
+
 func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, branchID *uuid.UUID) ([]byte, error) {
 	rep, err := s.GetDailyReport(ctx, dateStr, branchID)
 	if err != nil {
@@ -197,6 +217,28 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 			{Type: "bottom", Color: "#FECACA", Style: 1},
 		},
 	})
+	sickCellStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Color: "#854D0E"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEFCE8"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#FDE68A", Style: 1},
+			{Type: "right", Color: "#FDE68A", Style: 1},
+			{Type: "top", Color: "#FDE68A", Style: 1},
+			{Type: "bottom", Color: "#FDE68A", Style: 1},
+		},
+	})
+	leaveCellStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Color: "#065F46"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#ECFDF5"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#A7F3D0", Style: 1},
+			{Type: "right", Color: "#A7F3D0", Style: 1},
+			{Type: "top", Color: "#A7F3D0", Style: 1},
+			{Type: "bottom", Color: "#A7F3D0", Style: 1},
+		},
+	})
 
 	// Title row
 	_ = f.MergeCell(sheet, "A1", "I1")
@@ -226,6 +268,7 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 
 	type unifiedExportRow struct {
 		IsAbsent         bool
+		AbsenceCategory  string // "absent" | "sick" | "leave"
 		KeyNumber        string
 		EmployeeName     string
 		BranchName       string
@@ -299,6 +342,7 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		}
 		combined = append(combined, unifiedExportRow{
 			IsAbsent:         true,
+			AbsenceCategory:  classifyAbsenceCategory(a.Status, reason),
 			KeyNumber:        strings.TrimSpace(a.KeyNumber),
 			EmployeeName:     a.EmployeeName,
 			BranchName:       a.BranchName,
@@ -335,7 +379,14 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), r.FuelCost)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), sanitizeSpreadsheetCell(r.Notes))
 		if r.IsAbsent {
-			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), absentCellStyle)
+			rowStyle := absentCellStyle
+			switch r.AbsenceCategory {
+			case "sick":
+				rowStyle = sickCellStyle
+			case "leave":
+				rowStyle = leaveCellStyle
+			}
+			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), rowStyle)
 			_ = f.SetRowHeight(sheet, rowIdx, 22)
 		} else {
 			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("I%d", rowIdx), cellStyle)
