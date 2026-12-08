@@ -373,12 +373,16 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 		var activeDrivers []activeDriverRow
 		_ = drvQ.Find(&activeDrivers).Error
 
-		// Pre-aggregate 4-week orders per identifier code across the entire month
+		// Pre-aggregate 4-week orders per identifier code/name across the entire month
 		weekOrdersByCode := make(map[string][4]int)
 		nameAlias := make(map[string]string, len(identifiers))
 		for _, id := range identifiers {
 			ck := strings.ToLower(strings.TrimSpace(id.Code))
-			if nk := strings.ToLower(strings.TrimSpace(id.Name)); nk != "" && ck != "" && nk != ck {
+			nk := strings.ToLower(strings.TrimSpace(id.Name))
+			if ck == "" {
+				ck = nk
+			}
+			if nk != "" && ck != "" && nk != ck {
 				nameAlias[nk] = ck
 			}
 		}
@@ -445,9 +449,12 @@ func (h *TargetHandler) GetIdentifiersMonthlyTarget(db *gorm.DB) gin.HandlerFunc
 			resp.Summary.CurrentWeek = currentWeek
 		}
 
-		// Attach 4-week breakdown to every identifier
+		// Attach 4-week breakdown to every identifier (fallback to name when code is empty)
 		for i := range resp.Identifiers {
 			ck := strings.ToLower(strings.TrimSpace(resp.Identifiers[i].Code))
+			if ck == "" {
+				ck = strings.ToLower(strings.TrimSpace(resp.Identifiers[i].Name))
+			}
 			arr := weekOrdersByCode[ck]
 			weeks := make([]IdentifierWeekProgressDTO, 4)
 			for w := 1; w <= 4; w++ {
@@ -562,20 +569,31 @@ func buildMonthlyTargetReport(
 		}
 	}
 
-	// Map linked active drivers by identifier code/name (including assigned_apps JSON)
-	linkedDriverByCode := make(map[string]activeDriverRow, len(activeDrivers))
-	for _, ad := range activeDrivers {
-		if k := strings.ToLower(strings.TrimSpace(ad.ApplicationID)); k != "" {
-			linkedDriverByCode[k] = ad
+	// Map ALL linked active drivers by identifier code/name (including assigned_apps JSON)
+	linkedDriversByCode := make(map[string][]activeDriverRow, len(activeDrivers))
+	addLinkedDriver := func(key string, ad activeDriverRow) {
+		k := strings.ToLower(strings.TrimSpace(key))
+		if k == "" {
+			return
 		}
+		if mapped, ok := byNameAlias[k]; ok {
+			k = mapped
+		}
+		for _, existing := range linkedDriversByCode[k] {
+			if existing.ID == ad.ID {
+				return
+			}
+		}
+		linkedDriversByCode[k] = append(linkedDriversByCode[k], ad)
+	}
+	for _, ad := range activeDrivers {
+		addLinkedDriver(ad.ApplicationID, ad)
 		rawAssigned := strings.TrimSpace(ad.AssignedApps)
 		if strings.HasPrefix(rawAssigned, "{") {
 			var parsed map[string]string
 			if err := json.Unmarshal([]byte(rawAssigned), &parsed); err == nil {
 				for _, val := range parsed {
-					if ck := strings.ToLower(strings.TrimSpace(val)); ck != "" {
-						linkedDriverByCode[ck] = ad
-					}
+					addLinkedDriver(val, ad)
 				}
 			}
 		}
@@ -713,6 +731,38 @@ func buildMonthlyTargetReport(
 				LastShiftDate: d.lastDate,
 			})
 		}
+		// Include any currently linked active drivers who haven't recorded a shift on this identifier yet
+		seenEmpIDs := make(map[string]bool, len(drvList))
+		for _, d := range drvList {
+			if d.EmployeeID != "" {
+				seenEmpIDs[d.EmployeeID] = true
+			}
+		}
+		linkedForIdent := linkedDriversByCode[codeKey]
+		if len(linkedForIdent) == 0 && agg.ident != nil {
+			if nk := strings.ToLower(strings.TrimSpace(agg.ident.Name)); nk != "" {
+				linkedForIdent = linkedDriversByCode[nk]
+			}
+		}
+		for _, ld := range linkedForIdent {
+			if seenEmpIDs[ld.ID] {
+				continue
+			}
+			seenEmpIDs[ld.ID] = true
+			drvList = append(drvList, IdentifierDriverShareDTO{
+				EmployeeID: ld.ID,
+				Name:       ld.Name,
+				Phone:      ld.Phone,
+				KeyNumber:  ld.KeyNumber,
+				ImageURL:   ld.PersonalImage,
+				Orders:     0,
+				Shifts:     0,
+				ActiveDays: 0,
+				AvgPerDay:  0,
+				SharePct:   0,
+			})
+		}
+
 		sort.Slice(drvList, func(i, j int) bool {
 			if drvList[i].Orders != drvList[j].Orders {
 				return drvList[i].Orders > drvList[j].Orders
@@ -767,19 +817,6 @@ func buildMonthlyTargetReport(
 		if len(drvList) > 0 {
 			dto.PrimaryDriverName = drvList[0].Name
 			dto.PrimaryDriverImage = drvList[0].ImageURL
-		} else {
-			// Fallback to currently linked driver (even if 0 sessions recorded yet)
-			if ld, ok := linkedDriverByCode[codeKey]; ok {
-				dto.PrimaryDriverName = ld.Name
-				dto.PrimaryDriverImage = ld.PersonalImage
-			} else if agg.ident != nil {
-				if nk := strings.ToLower(strings.TrimSpace(agg.ident.Name)); nk != "" {
-					if ld, ok := linkedDriverByCode[nk]; ok {
-						dto.PrimaryDriverName = ld.Name
-						dto.PrimaryDriverImage = ld.PersonalImage
-					}
-				}
-			}
 		}
 		if dto.ImageURL == "" && dto.PrimaryDriverImage != "" {
 			dto.ImageURL = dto.PrimaryDriverImage
