@@ -75,15 +75,26 @@ type DailyEmployeeRow struct {
 	IsReviewed       bool    `json:"is_reviewed"`
 }
 
+type DailyAbsentRow struct {
+	EmployeeID       string `json:"employee_id"`
+	EmployeeName     string `json:"employee_name"`
+	BranchName       string `json:"branch_name"`
+	KeyNumber        string `json:"key_number"`
+	MotorcycleNumber string `json:"motorcycle_number"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason"`
+}
+
 type DailyReportResponse struct {
-	Date          string             `json:"date"`
-	TotalOrders   int                `json:"total_orders"`
-	TotalKM       float64            `json:"total_km"`
-	TotalFuel     float64            `json:"total_fuel"`
-	TotalSessions int                `json:"total_sessions"`
-	AppSummaries  []DailyAppSummary  `json:"app_summaries"`
-	Employees     []DailyEmployeeRow `json:"employees"`
-	Rows          []DailyEmployeeRow `json:"rows"`
+	Date            string             `json:"date"`
+	TotalOrders     int                `json:"total_orders"`
+	TotalKM         float64            `json:"total_km"`
+	TotalFuel       float64            `json:"total_fuel"`
+	TotalSessions   int                `json:"total_sessions"`
+	AppSummaries    []DailyAppSummary  `json:"app_summaries"`
+	Employees       []DailyEmployeeRow `json:"employees"`
+	Rows            []DailyEmployeeRow `json:"rows"`
+	AbsentEmployees []DailyAbsentRow   `json:"absent_employees,omitempty"`
 }
 
 // Audit Log DTOs

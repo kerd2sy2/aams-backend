@@ -133,19 +133,42 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		},
 	})
 
+	absentHeaderStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#DC2626"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#FCA5A5", Style: 1},
+			{Type: "right", Color: "#FCA5A5", Style: 1},
+			{Type: "top", Color: "#FCA5A5", Style: 1},
+			{Type: "bottom", Color: "#FCA5A5", Style: 1},
+		},
+	})
+	absentCellStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Color: "#991B1B"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEF2F2"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#FECACA", Style: 1},
+			{Type: "right", Color: "#FECACA", Style: 1},
+			{Type: "top", Color: "#FECACA", Style: 1},
+			{Type: "bottom", Color: "#FECACA", Style: 1},
+		},
+	})
+
 	// Title row
-	_ = f.MergeCell(sheet, "A1", "J1")
+	_ = f.MergeCell(sheet, "A1", "K1")
 	_ = f.SetCellValue(sheet, "A1", fmt.Sprintf("التقرير اليومي للعمليات — %s", rep.Date))
-	_ = f.SetCellStyle(sheet, "A1", "J1", titleStyle)
+	_ = f.SetCellStyle(sheet, "A1", "K1", titleStyle)
 	_ = f.SetRowHeight(sheet, 1, 30)
 
 	// Header row
-	headers := []string{"#", "المندوب", "الفرع", "التطبيق", "الدباب", "الطلبات", "المسافة (كم)", "الوقود (ر.س)", "مدة العمل", "الحالة"}
+	headers := []string{"#", "المندوب", "الفرع", "التطبيق", "الدباب", "الطلبات", "المسافة (كم)", "الوقود (ر.س)", "مدة العمل", "الحالة", "سبب الغياب / ملاحظات"}
 	for i, h := range headers {
 		col, _ := excelize.ColumnNumberToName(i + 1)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("%s2", col), h)
 	}
-	_ = f.SetCellStyle(sheet, "A2", "J2", headerStyle)
+	_ = f.SetCellStyle(sheet, "A2", "K2", headerStyle)
 	_ = f.SetRowHeight(sheet, 2, 24)
 
 	// Sort by orders descending (same as UI)
@@ -177,7 +200,8 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 		_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), e.FuelCost)
 		_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), sanitizeSpreadsheetCell(e.WorkingDuration))
 		_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), sanitizeSpreadsheetCell(st))
-		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("J%d", rowIdx), cellStyle)
+		_ = f.SetCellValue(sheet, fmt.Sprintf("K%d", rowIdx), sanitizeSpreadsheetCell(e.ReviewNotes))
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), cellStyle)
 		_ = f.SetRowHeight(sheet, rowIdx, 20)
 		rowIdx++
 	}
@@ -190,12 +214,64 @@ func (s *reportService) ExportDailyReport(ctx context.Context, dateStr string, b
 	_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), rep.TotalFuel)
 	_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), "")
 	_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), "")
-	_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("J%d", rowIdx), totalStyle)
+	_ = f.SetCellValue(sheet, fmt.Sprintf("K%d", rowIdx), "")
+	_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), totalStyle)
 	_ = f.SetRowHeight(sheet, rowIdx, 24)
+	rowIdx++
+
+	// Absent employees section (if any)
+	if len(rep.AbsentEmployees) > 0 {
+		rowIdx++ // blank spacer row
+		_ = f.MergeCell(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx))
+		_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("المناديب الغياب (%d مندوب)", len(rep.AbsentEmployees)))
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), absentHeaderStyle)
+		_ = f.SetRowHeight(sheet, rowIdx, 24)
+		rowIdx++
+
+		absentStatusAr := map[string]string{
+			"absent":              "غياب",
+			"excused":             "غياب بعذر",
+			"sick_without_report": "غياب مرضي (بدون تقرير)",
+			"sick":                "إجازة مرضية",
+			"sick_leave":          "إجازة مرضية",
+			"no_shift":            "بدون شفت",
+			"leave":               "إجازة",
+			"off":                 "إجازة",
+		}
+
+		for idx, a := range rep.AbsentEmployees {
+			st := absentStatusAr[strings.ToLower(strings.TrimSpace(a.Status))]
+			if st == "" {
+				st = "غياب"
+			}
+			reason := strings.TrimSpace(a.Reason)
+			if reason == "" {
+				reason = "—"
+			}
+			moto := strings.TrimSpace(a.MotorcycleNumber)
+			if moto == "" {
+				moto = "—"
+			}
+			_ = f.SetCellValue(sheet, fmt.Sprintf("A%d", rowIdx), idx+1)
+			_ = f.SetCellValue(sheet, fmt.Sprintf("B%d", rowIdx), sanitizeSpreadsheetCell(a.EmployeeName))
+			_ = f.SetCellValue(sheet, fmt.Sprintf("C%d", rowIdx), sanitizeSpreadsheetCell(a.BranchName))
+			_ = f.SetCellValue(sheet, fmt.Sprintf("D%d", rowIdx), "لا يوجد")
+			_ = f.SetCellValue(sheet, fmt.Sprintf("E%d", rowIdx), sanitizeSpreadsheetCell(moto))
+			_ = f.SetCellValue(sheet, fmt.Sprintf("F%d", rowIdx), 0)
+			_ = f.SetCellValue(sheet, fmt.Sprintf("G%d", rowIdx), 0)
+			_ = f.SetCellValue(sheet, fmt.Sprintf("H%d", rowIdx), 0)
+			_ = f.SetCellValue(sheet, fmt.Sprintf("I%d", rowIdx), "—")
+			_ = f.SetCellValue(sheet, fmt.Sprintf("J%d", rowIdx), sanitizeSpreadsheetCell(st))
+			_ = f.SetCellValue(sheet, fmt.Sprintf("K%d", rowIdx), sanitizeSpreadsheetCell(reason))
+			_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("K%d", rowIdx), absentCellStyle)
+			_ = f.SetRowHeight(sheet, rowIdx, 22)
+			rowIdx++
+		}
+	}
 
 	colWidths := map[string]float64{
 		"A": 6, "B": 28, "C": 16, "D": 15, "E": 14,
-		"F": 12, "G": 15, "H": 15, "I": 14, "J": 12,
+		"F": 12, "G": 15, "H": 15, "I": 14, "J": 18, "K": 34,
 	}
 	for col, w := range colWidths {
 		_ = f.SetColWidth(sheet, col, col, w)

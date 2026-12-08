@@ -59,10 +59,11 @@ func normalizeDailyApp(wsAppType, wsAppOrdersJSON, empAppType string) (string, s
 
 func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr string, branchID *uuid.UUID) (*DailyReportResponse, error) {
 	resp := &DailyReportResponse{
-		Date:         dateStr,
-		AppSummaries: make([]DailyAppSummary, 0),
-		Employees:    make([]DailyEmployeeRow, 0),
-		Rows:         make([]DailyEmployeeRow, 0),
+		Date:            dateStr,
+		AppSummaries:    make([]DailyAppSummary, 0),
+		Employees:       make([]DailyEmployeeRow, 0),
+		Rows:            make([]DailyEmployeeRow, 0),
+		AbsentEmployees: make([]DailyAbsentRow, 0),
 	}
 
 	query := r.db.WithContext(ctx).Table("work_sessions").
@@ -111,7 +112,11 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 	appSummaryMap := make(map[string]*DailyAppSummary)
 	appDriversMap := make(map[string]map[string]bool)
 
+	workedEmpIDs := make(map[string]bool, len(rows))
 	for _, row := range rows {
+		if row.EmployeeID != "" {
+			workedEmpIDs[row.EmployeeID] = true
+		}
 		resp.TotalOrders += row.OrdersCount
 		resp.TotalKM += row.Distance
 		resp.TotalFuel += row.FuelCost
@@ -168,6 +173,41 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 		resp.AppSummaries = append(resp.AppSummaries, *s)
 	}
 	resp.Rows = resp.Employees
+
+	// Fetch absent / excused / sick employees recorded in attendances for this date
+	absQ := r.db.WithContext(ctx).Table("attendances").
+		Select("attendances.employee_id, attendances.status, attendances.note, employees.name as employee_name, employees.key_number, employees.motorcycle_number, branches.name as branch_name").
+		Joins("JOIN employees ON employees.id = attendances.employee_id").
+		Joins("LEFT JOIN branches ON branches.id = employees.branch_id").
+		Where("attendances.date = ? AND LOWER(COALESCE(attendances.status, '')) != 'present' AND employees.deleted_at IS NULL AND COALESCE(employees.is_test_account, false) = false", dateStr)
+	if branchID != nil {
+		absQ = absQ.Where("employees.branch_id = ?", *branchID)
+	}
+	var absentRows []struct {
+		EmployeeID       string `gorm:"column:employee_id"`
+		EmployeeName     string `gorm:"column:employee_name"`
+		BranchName       string `gorm:"column:branch_name"`
+		KeyNumber        string `gorm:"column:key_number"`
+		MotorcycleNumber string `gorm:"column:motorcycle_number"`
+		Status           string `gorm:"column:status"`
+		Note             string `gorm:"column:note"`
+	}
+	if err := absQ.Order("branches.name ASC, employees.name ASC").Scan(&absentRows).Error; err == nil {
+		for _, a := range absentRows {
+			if workedEmpIDs[a.EmployeeID] {
+				continue
+			}
+			resp.AbsentEmployees = append(resp.AbsentEmployees, DailyAbsentRow{
+				EmployeeID:       a.EmployeeID,
+				EmployeeName:     a.EmployeeName,
+				BranchName:       a.BranchName,
+				KeyNumber:        a.KeyNumber,
+				MotorcycleNumber: a.MotorcycleNumber,
+				Status:           strings.TrimSpace(a.Status),
+				Reason:           strings.TrimSpace(a.Note),
+			})
+		}
+	}
 
 	return resp, nil
 }
