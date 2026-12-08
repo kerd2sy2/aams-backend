@@ -110,15 +110,16 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 		return nil, err
 	}
 
-	// Build identifier code/ninja_id/name -> display name lookup
+	// Build identifier (app|code) and code/name -> display name lookup
+	identNameByAppKey := make(map[string]string)
 	identNameByKey := make(map[string]string)
 	var identRows []struct {
 		Code    string `gorm:"column:code"`
-		NinjaID string `gorm:"column:ninja_id"`
 		Name    string `gorm:"column:name"`
+		AppName string `gorm:"column:app_name"`
 	}
 	if err := r.db.WithContext(ctx).Table("identifiers").
-		Select("code, ninja_id, name").
+		Select("code, name, app_name").
 		Where("deleted_at IS NULL").
 		Scan(&identRows).Error; err == nil {
 		for _, idr := range identRows {
@@ -127,27 +128,38 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 				display = strings.TrimSpace(idr.Code)
 			}
 			if display == "" {
-				display = strings.TrimSpace(idr.NinjaID)
-			}
-			if display == "" {
 				continue
 			}
-			for _, k := range []string{idr.Code, idr.NinjaID, idr.Name} {
+			idAppType, _ := normalizeDailyApp(idr.AppName, "", "")
+			for _, k := range []string{idr.Code, idr.Name} {
 				kNorm := strings.ToLower(strings.TrimSpace(k))
-				if kNorm != "" {
-					if _, exists := identNameByKey[kNorm]; !exists {
-						identNameByKey[kNorm] = display
+				if kNorm == "" {
+					continue
+				}
+				if idAppType != "" && idAppType != "other" {
+					appKey := idAppType + "|" + kNorm
+					if _, exists := identNameByAppKey[appKey]; !exists {
+						identNameByAppKey[appKey] = display
 					}
+				}
+				if _, exists := identNameByKey[kNorm]; !exists {
+					identNameByKey[kNorm] = display
 				}
 			}
 		}
 	}
-	resolveIdentifierName := func(rawID string) string {
+	resolveIdentifierName := func(appType, rawID string) string {
 		trimmed := strings.TrimSpace(rawID)
 		if trimmed == "" {
 			return ""
 		}
-		if name, ok := identNameByKey[strings.ToLower(trimmed)]; ok && name != "" {
+		kNorm := strings.ToLower(trimmed)
+		if appType != "" && appType != "other" {
+			if name, ok := identNameByAppKey[appType+"|"+kNorm]; ok && name != "" {
+				return name
+			}
+		}
+		if name, ok := identNameByKey[kNorm]; ok && name != "" {
 			return name
 		}
 		return trimmed
@@ -222,7 +234,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 					AppType:          appType,
 					AppName:          appName,
 					IdentifierCode:   identCode,
-					IdentifierName:   resolveIdentifierName(identCode),
+					IdentifierName:   resolveIdentifierName(appType, identCode),
 					MotorcycleNumber: row.MotorcycleNumber,
 					SessionsCount:    rowSess,
 					OrdersCount:      entry.OrdersCount,
@@ -274,7 +286,7 @@ func (r *gormSystemRepository) GetDailyReport(ctx context.Context, dateStr strin
 			AppType:          appType,
 			AppName:          appName,
 			IdentifierCode:   identCode,
-			IdentifierName:   resolveIdentifierName(identCode),
+			IdentifierName:   resolveIdentifierName(appType, identCode),
 			MotorcycleNumber: row.MotorcycleNumber,
 			SessionsCount:    1,
 			OrdersCount:      row.OrdersCount,
